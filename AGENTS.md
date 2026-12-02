@@ -170,6 +170,8 @@ Use this review classification:
 
 ## 10. Release
 
+For this machine's local Taskboard delivery, deploy each authorized merge to `master` to the user's `Codex Taskboard Local.app` automatically and verify that the running app serves the merged build. A Web-only change can be deployed by building from the merged revision, copying its assets, then replacing the Web entry point. Use the local app packaging flow when the merge changes the server or native host. Report deployment failures in the task. This standing instruction applies to the local installation.
+
 - Release only when the user requests it or explicitly includes release in the task.
 - Merge all included product PRs first. Use a minimal version PR for the required version fields; do not alter release infrastructure without a separate requirement.
 - Use a short tag such as `v1.0.7`. Release notes contain product changes only.
