@@ -1379,14 +1379,19 @@
         ));
       }
 
+      let codexHostId = "local";
+      let targetProjectId;
+      let targetRoot;
       if (!projectless && codexProjectKind === "remote") {
-        const codexHostId = typeof payload?.codexHostId === "string"
+        codexHostId = typeof payload?.codexHostId === "string"
           ? payload.codexHostId.trim()
           : "";
         const codexProjectWorkspacePath = typeof payload?.codexProjectWorkspacePath === "string"
           ? payload.codexProjectWorkspacePath.trim()
           : "";
         await waitForRemoteProject(requestedProjectId, codexHostId, codexProjectWorkspacePath);
+        targetProjectId = requestedProjectId;
+        targetRoot = codexProjectWorkspacePath;
       } else if (!projectless) {
         const target = await resolveNativeProject(requestedProjectId, workspacePath);
         if (!target) {
@@ -1395,7 +1400,8 @@
             "The target project or worktree is not mapped in Codex",
           ));
         }
-        const { projectId, targetRoot } = target;
+        const { projectId } = target;
+        targetRoot = target.targetRoot;
         if (!selectNativeProjectRow(projectId)) {
           bridge.sendMessageFromView({
             type: "electron-add-new-workspace-root-option",
@@ -1403,8 +1409,31 @@
           });
         }
         lastNativeProjectId = await waitForNativeProject(targetRoot, projectId);
+        targetProjectId = projectId;
       }
 
+      if (payload.model) {
+        const result = await requestHost("start-task-conversation", {
+          taskId,
+          previousThreadId: "",
+          codexHostId,
+          projectless,
+          targetRoot,
+          codexProjectId: targetProjectId,
+          instruction,
+          title: `${title}（${identifier}）`,
+          model: payload.model,
+        }, 60_000);
+        postToFrame({ type: "taskboard:thread-prepared", payload: { taskId } });
+        await openThread({
+          threadId: result.threadId,
+          codexProjectId: targetProjectId,
+          codexProjectKind,
+          codexHostId,
+          workspacePath: targetRoot,
+        });
+        return;
+      }
       closeTaskboard(false);
       const focusComposerNonce = crypto.randomUUID();
       await dispatchHostMessage({

@@ -78,6 +78,7 @@ import {
   RelationIcon,
 } from "./components/SemanticIcons";
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
+import { DispatchModelSettings, readDispatchModel } from "./components/DispatchModelSettings";
 import { TaskboardIcon } from "./components/TaskboardIcon";
 import { TaskContextMenu } from "./components/TaskContextMenu";
 import { TaskDetail } from "./components/TaskDetail";
@@ -3149,6 +3150,7 @@ export function App() {
         identifier: task.identifier,
         title: task.title,
         instruction: embeddedInstruction,
+        model: readDispatchModel() || undefined,
         projectless,
         codexProjectId: codexProjectContext?.codexProjectId,
         codexProjectKind: codexProjectContext?.codexProjectKind ?? "local",
@@ -3539,6 +3541,7 @@ export function App() {
           <div ref={dragRegionRef} className="workspace-drag-region" aria-hidden="true" />
 
           <div className="header-actions">
+            {embedded && localAiChatAvailable && <DispatchModelSettings />}
             {selectedProject && (
               <ProjectAutomationMenu
                 automation={selectedProjectAutomation}
