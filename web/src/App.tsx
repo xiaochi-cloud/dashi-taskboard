@@ -32,6 +32,7 @@ import {
   getCodexThreadProgress,
   getCommentConversation,
   getJiraConnection,
+  getTask,
   getTaskboardRevision,
   getTaskboardMetadata,
   listArchivedTasks,
@@ -2415,6 +2416,9 @@ export function App() {
 
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
   const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
+  const detailCanRun = Boolean(detailTask
+    && ["todo", "in_progress", "blocked"].includes(detailTask.status)
+    && detailTask.relations.blockedBy.every((relation) => relation.status === "done"));
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
     const storageKey = issueReadStorageKey(issueReadMode, task);
     const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
@@ -3283,11 +3287,21 @@ export function App() {
 
   async function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
     try {
-      const { thread } = await dispatchIssueToCodex(task.id, comment.id, undefined, readDispatchSettings());
+      const { thread, run } = await dispatchIssueToCodex(task.id, comment.id, undefined, readDispatchSettings());
       setDispatchedAiThread(thread);
       if (destination === "popup") openAiExecutionInPopup(thread);
       else openAiExecution(thread, task.threadBinding);
       showToast(text("评论已交给 Codex。", "Comment sent to Codex."));
+      if (run.status === "running" && task.status !== "in_progress") {
+        try {
+          const latest = await getTask(task.id);
+          if (!latest.archivedAt && latest.status === task.status) {
+            await updateTaskProperties(latest, { status: "in_progress" });
+          }
+        } catch {
+          showToast(text("AI 已开始。议题状态未同步，请刷新后查看。", "AI started. Refresh to check the issue status."));
+        }
+      }
     } catch (error) {
       const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
         ? text(
@@ -3866,19 +3880,7 @@ export function App() {
                 {text("认领给我", "Claim for myself")}
               </button>
             )}
-            {detailTask && recoverableTaskIds.has(detailTask.id) && (
-              <button
-                className="issue-run-trigger no-drag"
-                type="button"
-                disabled={openingThreadTaskId !== null}
-                aria-busy={openingThreadTaskId === detailTask.id}
-                onClick={() => void recoverTask(detailTask)}
-              >
-                <TaskboardIcon name="automationPlay" />
-                <span>{text("继续原会话", "Resume original conversation")}</span>
-              </button>
-            )}
-            {detailTask && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
+            {detailTask && detailCanRun && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
               && !taskPresentations[detailTask.id]?.processing.running && (
               <button
                 className="issue-run-trigger no-drag"
@@ -3892,7 +3894,7 @@ export function App() {
                 <span>{text("交给 Codex", "Run in Codex")}</span>
               </button>
             )}
-            {detailTask && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
+            {detailTask && detailCanRun && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
               && !taskPresentations[detailTask.id]?.processing.running
               && canRunInPopup(detailTask.projectId, detailTask.threadBinding) && (
                 <button
@@ -4130,6 +4132,10 @@ export function App() {
             key={detailTask.id}
             task={detailTask}
             boardIssue={boardHierarchy.issues.get(detailTask.id)}
+            processing={taskPresentations[detailTask.id]?.processing}
+            aiRunFailed={detailAiThread?.status === "failed"}
+            recoverPending={openingThreadTaskId !== null}
+            onRecoverAi={detailCanRun && recoverableTaskIds.has(detailTask.id) ? () => void recoverTask(detailTask) : undefined}
             tasks={tasks.filter((task) => task.projectId === detailTask.projectId)}
             referenceTasks={referenceTasks.filter((task) => task.projectId === detailTask.projectId)}
             currentUser={currentUser}

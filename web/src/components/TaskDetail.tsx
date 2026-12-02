@@ -1,5 +1,6 @@
 import { agentPlatformLabel, sessionResumeCommand } from "../agentSessions";
 import type { BoardIssue } from "../boardHierarchy";
+import type { TaskProcessingPresentation } from "../taskConversations";
 import {
   appendUnreferencedAttachments,
   resolveInlineAttachments,
@@ -102,15 +103,21 @@ import { buildIssueUrl } from "../issueRoute";
 import { postEmbeddedHostMessage } from "../embeddedHost.mjs";
 import copyIdIcon from "../assets/figma-taskboard/copy-id.svg";
 import copyLinkIcon from "../assets/figma-taskboard/copy-link.svg";
+import processingAnimation from "../assets/figma-taskboard/loading-16.svg";
 import { DescriptionDocument } from "./DescriptionDocument";
 import "./TaskDetailReview.css";
 
 type TaskDetailError = string | readonly [string, string];
 export type CodexRunDestination = "codex" | "popup";
+type CommentIntent = "note" | "ai" | "queue" | "delivery";
 
 interface TaskDetailProps {
   task: Task;
   boardIssue?: BoardIssue;
+  processing?: TaskProcessingPresentation;
+  aiRunFailed: boolean;
+  recoverPending: boolean;
+  onRecoverAi?: () => void;
   tasks: Task[];
   referenceTasks: Task[];
   currentUser: ActorIdentity;
@@ -416,6 +423,10 @@ function ConversationLink({
 export function TaskDetail({
   task,
   boardIssue,
+  processing,
+  aiRunFailed,
+  recoverPending,
+  onRecoverAi,
   tasks,
   referenceTasks,
   currentUser,
@@ -474,11 +485,23 @@ export function TaskDetail({
       referenceTasks,
     ),
   );
-  const [changeStatusToTodo, setChangeStatusToTodo] = useState(Boolean(onDispatchComment));
-  const [commentDestination, setCommentDestination] = useState<CodexRunDestination | "save">("popup");
-  const shouldDispatchComment = Boolean(onDispatchComment) && commentDestination !== "save";
-  const dispatchRequiresTodo = shouldDispatchComment && ["backlog", "done", "canceled"].includes(currentTask.status);
-  const moveCommentToTodo = !currentTask.archivedAt && (changeStatusToTodo || dispatchRequiresTodo);
+  const [commentIntent, setCommentIntent] = useState<CommentIntent>("note");
+  const [commentDestination, setCommentDestination] = useState<CodexRunDestination>("popup");
+  const displayStatus = boardIssue?.status ?? currentTask.status;
+  const aiRunning = processing?.running === true;
+  const unresolvedBlockers = currentTask.relations.blockedBy.filter((relation) => relation.status !== "done");
+  const childrenPending = Boolean(boardIssue && boardIssue.completed < boardIssue.total);
+  const canQueue = !currentTask.archivedAt && currentTask.status !== "todo" && !aiRunning;
+  const canSendToAi = Boolean(onDispatchComment && !aiRunning && unresolvedBlockers.length === 0
+    && ["todo", "in_progress", "blocked", "in_review"].includes(currentTask.status));
+  const canSubmitDelivery = !currentTask.archivedAt && currentTask.source !== "jira" && !aiRunning
+    && !childrenPending && unresolvedBlockers.length === 0 && ["in_progress", "in_review"].includes(currentTask.status);
+  const canSubmitIntent = {
+    note: true,
+    ai: canSendToAi,
+    queue: canQueue,
+    delivery: canSubmitDelivery,
+  }[commentIntent];
   const [submitting, setSubmitting] = useState(false);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -530,7 +553,7 @@ export function TaskDetail({
     }
     if (taskChanged) {
       setEditingDescription(false);
-      setChangeStatusToTodo(Boolean(onDispatchComment) && commentDestination !== "save");
+      setCommentIntent("note");
     }
   }, [task]);
 
@@ -903,11 +926,22 @@ export function TaskDetail({
     }
   }
 
+  function focusComposer(intent: CommentIntent) {
+    setCommentIntent(intent);
+    commentFormRef.current?.scrollIntoView({ block: "center" });
+    composerRef.current?.focus();
+  }
+
   async function submitComment() {
-    const body = draft.trim();
-    if ((!body && commentInlineImages.length === 0 && commentInlineFiles.length === 0) || submitting) return;
+    const content = draft.trim();
+    if ((!content && commentInlineImages.length === 0 && commentInlineFiles.length === 0)
+      || submitting || !canSubmitIntent) return;
+    const body = commentIntent === "delivery" && !DELIVERY_HEADING.test(content)
+      ? text("## 交付记录", "## Delivery evidence") + (content ? `\n\n${content}` : "")
+      : content;
     setSubmitting(true);
     setCommentsError(null);
+    let published = false;
     try {
       if (!pendingCommentRef.current) {
         pendingCommentRef.current = {
@@ -932,27 +966,27 @@ export function TaskDetail({
       const nextComment = resolvedBody !== comment.body
         ? await updateComment(comment, resolvedBody)
         : comment;
-      // This submission is complete before the existing status/mention work.
       pendingCommentRef.current = null;
+      published = true;
       setComments((current) => current.some((item) => item.id === nextComment.id)
         ? current.map((item) => item.id === nextComment.id ? nextComment : item)
         : [...current, nextComment]);
       setCommentSegments(createInlineMediaSegments());
+      setCommentIntent("note");
       if (commentAttachmentInputRef.current) commentAttachmentInputRef.current.value = "";
-      let relationAnchor = await getTask(currentTask.id);
-      if (moveCommentToTodo && relationAnchor.status !== "todo") {
-        const saved = await onUpdate(relationAnchor, { status: "todo" });
-        setCurrentTask(saved);
-        relationAnchor = saved;
+      if (commentIntent !== "note" || mentionTaskIds(commentSegments).size > 0) {
+        const savedWithRelations = await addMentionRelations(await getTask(currentTask.id), commentSegments);
+        const nextStatus = commentIntent === "delivery" ? "in_review" : commentIntent === "queue" ? "todo" : null;
+        setCurrentTask(nextStatus && savedWithRelations.status !== nextStatus
+          ? await onUpdate(savedWithRelations, { status: nextStatus })
+          : savedWithRelations);
+        if (commentIntent === "ai") await onDispatchComment?.(savedWithRelations, nextComment, commentDestination);
       }
-      if (shouldDispatchComment) {
-        await onDispatchComment?.(relationAnchor, nextComment, commentDestination);
-      }
-      const savedWithRelations = await addMentionRelations(relationAnchor, commentSegments);
-      setCurrentTask(savedWithRelations);
       requestAnimationFrame(() => composerRef.current?.focus());
     } catch (error) {
-      setCommentsError(messageFor(error));
+      setCommentsError(published
+        ? ["评论已保存，后续操作未完成。请查看议题当前状态。", "Comment saved. The follow-up action did not complete. Check the current issue status."]
+        : messageFor(error));
     } finally {
       setSubmitting(false);
     }
@@ -1103,9 +1137,8 @@ export function TaskDetail({
   ].sort((left, right) => (
     left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)
   ));
-  const displayStatus = boardIssue?.status ?? currentTask.status;
-  const reviewPending = displayStatus === "in_review" && !currentTask.archivedAt;
-  const showDelivery = reviewPending || task.status === "done";
+  const reviewPending = displayStatus === "in_review" && !currentTask.archivedAt && !aiRunning;
+  const showDelivery = reviewPending || displayStatus === "done";
   const lastReopenedAt = taskActivities.filter((activity) => activity.changes.some((change) => (
     change.field === "status" && isDeliveryStatus(change.before) && !isDeliveryStatus(change.after)
   ))).at(-1)?.createdAt;
@@ -1123,11 +1156,58 @@ export function TaskDetail({
   const viewDeliveryChat = onOpenAiRun ?? (threadBinding
     ? () => onOpenThread(threadBinding)
     : legacyLocalThreadId ? () => onOpenLegacyLocalThread(legacyLocalThreadId) : onPreviewAiRun);
-  const commentSubmitLabel = shouldDispatchComment
-    ? text("发布并交给 Codex", "Post and send to Codex")
-    : moveCommentToTodo && currentTask.status !== "todo"
-      ? text("发布并转为等待认领", "Post and move to Todo")
-      : text("发布评论", "Post comment");
+  const commentActions = {
+    note: {
+      label: text("发布评论", "Post comment"),
+      placeholder: text("补充背景、记录决定或提出问题…", "Add context, record a decision or ask a question…"),
+      hint: text("记录信息。议题状态保持原样。", "Record information while keeping the current issue status."),
+    },
+    ai: {
+      label: text("发布并交给 AI", "Post and send to AI"),
+      placeholder: text("说明要处理什么、参考什么、怎样算完成…", "Describe the change, inputs and expected result…"),
+      hint: text("保存指令并派发给 Codex。", "Save the instruction and dispatch it to Codex."),
+    },
+    queue: {
+      label: text("发布并转为等待认领", "Post and move to Todo"),
+      placeholder: text("说明为什么要重新排队，以及接手人要做什么…", "Explain why it is queued and what the next owner should do…"),
+      hint: text("保存说明，并把议题放回待认领队列。", "Save the note and move the issue to Todo."),
+    },
+    delivery: {
+      label: text("发布交付并提交验收", "Post delivery and request review"),
+      placeholder: text("写下交付物位置、验证动作和实际结果，可附截图…", "Add the deliverable location, verification steps and observed results…"),
+      hint: text("交付记录会出现在验收区，议题进入等你确认。", "Show this record in Delivery and move the issue to In review."),
+    },
+  };
+  const selectedCommentAction = commentActions[commentIntent];
+  const stageLabel = aiRunning ? text("AI 正在处理", "AI working")
+    : displayStatus === "in_progress" && aiRunFailed ? text("AI 执行失败", "AI run failed")
+      : onRecoverAi ? text("AI 会话可继续", "AI conversation can resume")
+        : displayStatus === "in_progress" && currentTask.assignee.type === "agent"
+          ? text("暂无 AI 运行信号", "No active AI run")
+          : taskStatusLabel(language, displayStatus);
+  const stageHint = aiRunning
+    ? text("可查看执行会话，补充信息请用普通评论。", "Follow the run. Post a regular comment to add context.")
+    : onRecoverAi
+      ? text("当前没有运行信号。继续时会回到原会话。", "There is no active run. Resume in the original conversation.")
+      : displayStatus === "in_progress"
+        ? text(`${currentTask.assignee.name} 负责。产物可核对后，提交交付记录。`, `${currentTask.assignee.name} owns this issue. Submit evidence when the result is ready to review.`)
+        : displayStatus === "todo"
+          ? text("议题在待认领队列，可以认领或交给 AI。", "The issue is in Todo. Claim it or hand it to AI.")
+          : displayStatus === "backlog"
+            ? text("补齐目标和完成标准后，可转为等待认领。", "Clarify the goal and acceptance criteria, then move it to Todo.")
+            : displayStatus === "blocked"
+              ? text("记录阻塞原因和恢复条件，条件满足后再继续处理。", "Record what is blocking progress and what will let work resume.")
+              : text("可以继续记录信息。需要返工时，可重新排队。", "Add a note or put the issue back in the queue if more work is needed.");
+  const blockers = unresolvedBlockers.length > 0 && (
+    <div className="issue-work-dependencies">
+      <strong>{text("等待前置议题", "Waiting on")}</strong>
+      {unresolvedBlockers.map((blocker) => (
+        <button key={blocker.id} type="button" onClick={() => onOpenTask(blocker)}>
+          {blocker.externalKey ?? blocker.identifier} · {blocker.title}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <section
@@ -1164,11 +1244,48 @@ export function TaskDetail({
                     () => onRemoveRelation(anchor, type, relatedTaskId),
                   )}
                 />
+                {!showDelivery && (
+                  <section className="issue-delivery issue-work-status" aria-labelledby="issue-work-status">
+                    <div className="issue-delivery-header">
+                      <h2 id="issue-work-status">{text("处理进度", "Work progress")}</h2>
+                      <span role="status" className={aiRunning ? "issue-ai-running" : undefined}>
+                        {aiRunning && <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />}
+                        {stageLabel}
+                      </span>
+                    </div>
+                    <p>{stageHint}</p>
+                    {aiRunning && <p className="issue-run-facts">
+                      {processing?.startedAt && <span>{text("开始于", "Started")} {exactTime(processing.startedAt, locale)}</span>}
+                      {processing?.completed != null && processing.total != null && processing.total > 0 && (
+                        <span>{text(`执行清单 ${processing.completed}/${processing.total}`, `Execution checklist ${processing.completed}/${processing.total}`)}</span>
+                      )}
+                    </p>}
+                    {blockers}
+                    <div className="issue-delivery-actions">
+                      {(aiRunning || aiRunFailed) && viewDeliveryChat && <button className={aiRunning ? "button primary" : "button secondary"} type="button" onClick={viewDeliveryChat}>
+                        {text("查看 AI 会话", "View AI chat")}
+                      </button>}
+                      {onRecoverAi && !aiRunning && unresolvedBlockers.length === 0 && (
+                        <button className="button primary" type="button" disabled={recoverPending} onClick={onRecoverAi}>
+                          {recoverPending ? text("正在恢复…", "Resuming…") : text("继续原 AI 会话", "Resume original AI chat")}
+                        </button>
+                      )}
+                      {canSubmitDelivery && (
+                        <button className="button secondary" type="button" onClick={() => focusComposer("delivery")}>
+                          {text("提交交付", "Submit delivery")}
+                        </button>
+                      )}
+                      <button className="button secondary" type="button" onClick={() => focusComposer("note")}>
+                        {text("写评论", "Write a comment")}
+                      </button>
+                    </div>
+                  </section>
+                )}
                 {showDelivery && (
                   <section className="issue-delivery" aria-labelledby="issue-delivery-heading">
                     <div className="issue-delivery-header">
                       <h2 id="issue-delivery-heading" ref={deliveryHeadingRef} tabIndex={-1}>{text("交付与验收", "Delivery and review")}</h2>
-                      <span role="status">{taskStatusLabel(language, displayStatus)}</span>
+                      <span role="status">{reviewPending ? text("待你验收", "Ready for review") : text("已解决", "Resolved")}</span>
                     </div>
                     {commentsLoading ? (
                       <p role="status">{text("正在加载交付记录…", "Loading delivery records…")}</p>
@@ -1198,20 +1315,24 @@ export function TaskDetail({
                         ? text("暂时无法读取交付评论。", "Delivery comments are temporarily unavailable.")
                         : text("暂无单独标明的交付评论，可在活动中核对记录和附件。", "No comment is marked as a delivery record. Check activity for notes and attachments.")}</p>
                     )}
+                    <p>{reviewPending
+                      ? text("核对交付物和实际验证结果后，再确认解决。仍需修改时，请写清差异和预期。", "Review the deliverable and verification, then confirm resolution. For rework, describe the gap and expected result.")
+                      : text("后续进展可以继续评论。新发现需要处理时，可以重新排队。", "Add any follow-up as a comment. Move the issue back to Todo if more work is needed.")}</p>
+                    {reviewPending && blockers}
+                    {reviewPending && childrenPending && <p>{text("子议题全部解决后即可确认。", "Resolve all sub-issues before confirming.")}</p>}
                     <div className="issue-delivery-actions">
-                      {reviewPending && (!boardIssue || boardIssue.completed === boardIssue.total) && (
+                      {reviewPending && !childrenPending && unresolvedBlockers.length === 0 && (
                         <button className="button primary" type="button" disabled={completionPending || savingProperty !== null} onClick={() => {
                           void onConfirmComplete(currentTask).then(() => deliveryHeadingRef.current?.focus());
                         }}>
-                          {completionPending ? text("确认中…", "Confirming…") : text("确认完成", "Confirm completion")}
+                          {completionPending ? text("确认中…", "Confirming…") : text("确认解决", "Confirm resolution")}
                         </button>
                       )}
-                      {reviewPending && (
-                        <button className="button secondary" type="button" onClick={() => {
-                          commentFormRef.current?.scrollIntoView({ block: "center" });
-                          composerRef.current?.focus();
-                        }}>
-                          {text("继续反馈", "Give feedback")}
+                      {(reviewPending || canQueue) && (
+                        <button className="button secondary" type="button" onClick={() => focusComposer(
+                          reviewPending && canSendToAi ? "ai" : canQueue ? "queue" : "note",
+                        )}>
+                          {reviewPending ? text("请求修改", "Request changes") : text("重新排队", "Requeue")}
                         </button>
                       )}
                       <button className="button secondary" type="button" onClick={() => activityHeadingRef.current?.focus()}>
@@ -1736,7 +1857,7 @@ export function TaskDetail({
                     projectId: currentTask.projectId,
                     surface: "comment",
                   }}
-                  placeholder={text("留下评论…", "Leave a comment…")}
+                  placeholder={selectedCommentAction.placeholder}
                   ariaLabel={text("留下评论", "Leave a comment")}
                   allowAttachments
                   onChange={setCommentSegments}
@@ -1769,40 +1890,23 @@ export function TaskDetail({
                     />
                   </div>
                   <div>
-                    {onDispatchComment && (
-                      <label className="comment-status-action">
-                        <span>{text("提交方式", "Submit as")}</span>
-                        <select
-                          className="comment-dispatch-select"
-                          value={commentDestination}
-                          disabled={submitting}
-                          onChange={(event) => {
-                            const destination = event.target.value as typeof commentDestination;
-                            setCommentDestination(destination);
-                            if (destination === "save" || commentDestination === "save") {
-                              setChangeStatusToTodo(destination !== "save");
-                            }
-                          }}
-                        >
-                          <option value="popup">{text("交给 Codex · 右下角", "Send to Codex · Taskboard popup")}</option>
-                          <option value="codex">{text("交给 Codex · 独立窗口", "Send to Codex · App window")}</option>
-                          <option value="save">{text("仅发布评论", "Post comment only")}</option>
-                        </select>
-                      </label>
-                    )}
-                    {!currentTask.archivedAt && currentTask.status !== "todo" && (
-                      <label className="comment-status-action">
-                        <input
-                          type="checkbox"
-                          checked={moveCommentToTodo}
-                          disabled={submitting || dispatchRequiresTodo}
-                          onChange={(event) => setChangeStatusToTodo(event.target.checked)}
-                        />
-                        <span>{dispatchRequiresTodo
-                          ? text("派发前转为等待认领", "Move to Todo to send")
-                          : text("同时转为等待认领", "Also move to Todo")}</span>
-                      </label>
-                    )}
+                    <label className="comment-status-action">
+                      <span>{text("用途", "Purpose")}</span>
+                      <select className="comment-dispatch-select" value={commentIntent} disabled={submitting}
+                        aria-describedby="comment-intent-hint"
+                        onChange={(event) => setCommentIntent(event.target.value as CommentIntent)}>
+                        <option value="note">{text("仅评论", "Comment only")}</option>
+                        {onDispatchComment && <option value="ai" disabled={!canSendToAi || submitting}>{text("交给 AI", "Send to AI")}</option>}
+                        <option value="queue" disabled={!canQueue || submitting}>{text("转为等待认领", "Move to Todo")}</option>
+                        <option value="delivery" disabled={!canSubmitDelivery || submitting}>{text("提交验收", "Request review")}</option>
+                      </select>
+                    </label>
+                    {commentIntent === "ai" && <select className="comment-dispatch-select" value={commentDestination}
+                      aria-label={text("打开 AI 会话的位置", "Where to open the AI chat")} disabled={submitting}
+                      onChange={(event) => setCommentDestination(event.target.value as CodexRunDestination)}>
+                      <option value="popup">{text("任务面板浮窗", "Taskboard popup")}</option>
+                      <option value="codex">{text("Codex 会话", "Codex chat")}</option>
+                    </select>}
                     <button
                       className="button primary"
                       type="submit"
@@ -1810,12 +1914,17 @@ export function TaskDetail({
                         !draft.trim()
                         && commentInlineImages.length === 0
                         && commentInlineFiles.length === 0
-                      ) || submitting}
+                      ) || submitting || !canSubmitIntent}
                     >
-                      {submitting ? text("提交中…", "Submitting…") : commentSubmitLabel}
+                      {submitting ? text("提交中…", "Submitting…") : selectedCommentAction.label}
                     </button>
                   </div>
                 </footer>
+                <p id="comment-intent-hint" className="comment-intent-hint">
+                  {!canSubmitIntent
+                    ? text("议题状态已变化。可以改为仅评论。", "The issue status changed. You can still post a regular comment.")
+                    : selectedCommentAction.hint}
+                </p>
               </form>
             </section>
           </div>

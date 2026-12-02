@@ -3789,11 +3789,6 @@ kbd {
   font: inherit;
 }
 
-.comment-status-action input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--accent);
-}
-
 .issue-properties {
   position: sticky;
   top: 32px;
