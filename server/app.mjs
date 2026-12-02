@@ -45,6 +45,8 @@ import { TaskboardDatabase } from "./database.mjs";
 import { createJiraConfigStore } from "./jira-config.mjs";
 import { createJiraIntegration } from "./jira-integration.mjs";
 import { ProjectSummaryService } from "./project-summary.mjs";
+import { generateIssueDraft } from "./issue-draft.mjs";
+import { issueTaskctlCommand } from "./issue-taskctl.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const execFileAsync = promisify(execFile);
@@ -1378,6 +1380,8 @@ export function createTaskboardServer(options = {}) {
     options.processEnv ?? process.env,
   );
   const routePrefix = resolved.instanceToken ? `/${resolved.instanceToken}` : "";
+  const issueRuntimePath = path.join(resolved.dataDirectory, `issue-runtime-${randomUUID()}.json`);
+  let issueRuntimeWrite;
   const database = new TaskboardDatabase(resolved.databasePath);
   const events = new EventHub();
   let clientStorageWrite = Promise.resolve();
@@ -2182,6 +2186,21 @@ export function createTaskboardServer(options = {}) {
         return sendJson(response, 200, projectSummary.get(projectId));
       }
 
+      if (pathname === "/api/local/ai/issue-draft") {
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        assertNoQuery(url.searchParams, "POST /api/local/ai/issue-draft");
+        const body = await readJson(request);
+        assertPlainObject(body);
+        assertAllowedKeys(body, new Set(["notes"]));
+        const notes = stringField(body.notes, "notes", { required: true, maxLength: 20_000 });
+        const draft = await generateIssueDraft(notes, {
+          executable: resolved.codexExecutable,
+          workspacePath: PROJECT_ROOT,
+          env: codexProcessEnvironment,
+        });
+        return sendJson(response, 200, { draft });
+      }
+
       if (pathname === "/api/local/ai/threads") {
         assertNoQuery(url.searchParams, "/api/local/ai/threads");
         if (request.method === "GET") {
@@ -2228,7 +2247,20 @@ export function createTaskboardServer(options = {}) {
         }
         const binding = task.threadBinding;
         const target = binding?.codexProjectKind === "remote" ? parseAiExecutionTarget(binding) : undefined;
-        return sendJson(response, 202, await aiChat.dispatchIssue(task, comment, target, Boolean(commentId), resumeThreadId));
+        let taskctlCommand;
+        if (!target) {
+          const url = `http://127.0.0.1:${server.address().port}${routePrefix}`;
+          issueRuntimeWrite ??= writeFile(issueRuntimePath, JSON.stringify({ version: 1, url }), { mode: 0o600 })
+            .catch((error) => {
+              issueRuntimeWrite = undefined;
+              throw error;
+            });
+          await issueRuntimeWrite;
+          taskctlCommand = issueTaskctlCommand(issueRuntimePath);
+        }
+        return sendJson(response, 202, await aiChat.dispatchIssue(
+          task, comment, target, Boolean(commentId), resumeThreadId, taskctlCommand,
+        ));
       }
 
       const aiThreadSummaryRoute = pathname.match(/^\/api\/local\/ai\/threads\/([^/]+)\/summary$/);
@@ -3283,6 +3315,7 @@ export function createTaskboardServer(options = {}) {
       await aiChat.close();
       await projectSummary.close();
       await serverClosed;
+      if (issueRuntimeWrite) await unlink(issueRuntimePath);
       listening = false;
       database.close();
     },

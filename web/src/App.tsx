@@ -1,6 +1,7 @@
 import { Toasts, showToast, dismissUndoToast } from "./components/Toasts";
 import { agentPlatformLabel, sessionResumeCommand } from "./agentSessions";
 import { resolveInlineAttachments } from "./inlineAttachments";
+import { ISSUE_ACCEPTANCE_EN, ISSUE_ACCEPTANCE_ZH } from "../../shared/issue-acceptance.mjs";
 import {
   Fragment,
   lazy,
@@ -3338,6 +3339,7 @@ export function App() {
           "请用 taskctl 读取最新议题、评论和附件，并按议题状态和工作区处理。",
           "Use taskctl to read the current issue, comments, and attachments, then follow its status and workspace.",
         ),
+        text(ISSUE_ACCEPTANCE_ZH, ISSUE_ACCEPTANCE_EN),
         task.description.trim() && text(`任务描述\n${task.description.trim()}`, `Issue description\n${task.description.trim()}`),
         latestFeedback?.body.trim() && text(
           `最新用户反馈（${latestFeedback.authorName}）\n${latestFeedback.body.trim()}`,
@@ -4507,6 +4509,7 @@ export function App() {
           developmentScan={developmentScan}
           developmentScanLoading={developmentScanLoading}
           canRunInPopup={editorProjectId !== null && canRunInPopup(editorProjectId)}
+          canDraftWithAi={localAiChatAvailable}
           onCreateLabel={(label) => persistProjectLabel(label, editorProjectId ?? selectedProjectId)}
           onCancel={(draft) => {
             setNewTaskDraft(draft ? {

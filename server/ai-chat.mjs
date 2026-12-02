@@ -5,6 +5,7 @@ import path from "node:path";
 import { signalProcessTree } from "../shared/process-tree.mjs";
 import { resolveCodexPermissions } from "../shared/codex-permissions.mjs";
 import { ApiError } from "../shared/api-fields.mjs";
+import { ISSUE_ACCEPTANCE_ZH } from "../shared/issue-acceptance.mjs";
 import {
   ComposerCatalog,
   discoverAppServerAiCatalog,
@@ -271,7 +272,7 @@ export class AiChatService {
     }
   }
 
-  dispatchIssue(task, comment, target, isCommentDispatch, resumeThreadId) {
+  dispatchIssue(task, comment, target, isCommentDispatch, resumeThreadId, taskctlCommand) {
     const dispatch = (this.issueDispatches.get(task.id) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
@@ -326,6 +327,12 @@ export class AiChatService {
           `请处理 Taskboard 任务「${task.title}」（${task.identifier}）。`,
           resumeThreadId && "请根据本对话的上下文和当前工作区，从上次停下的位置继续。先核对已经完成的操作，避免重复执行。",
           "请处理此请求并汇报结果。仅在需要更多上下文或更新任务状态时，通过当前看板核对议题与工作区。",
+          taskctlCommand && [
+            "本次议题的 Taskboard 操作统一使用下面的命令前缀，它已指定提交议题所在的实例。",
+            taskctlCommand,
+            `用 comment add ${task.id} --body-file <验收 Markdown 文件> --json 写入结果。若有截图，使用返回的 comment.id 执行 attachment upload --comment <comment.id> --file <截图路径> --kind inline --json。用 comment list ${task.id} --json 回读验收评论及附件后再汇报。`,
+          ].join("\n"),
+          ISSUE_ACCEPTANCE_ZH,
           comment && `本次用户反馈（${comment.authorName}）\n${comment.body}`,
           comment?.attachments?.length && `评论附件\n${comment.attachments.map((asset) => (
             `- ${asset.filename}（附件 ID ${asset.id}）`

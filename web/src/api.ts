@@ -215,6 +215,14 @@ export async function getTaskboardMetadata(signal?: AbortSignal): Promise<Taskbo
   return request<TaskboardMetadata>("/api/meta", { signal });
 }
 
+export async function requestIssueDraft(notes: string) {
+  const { draft } = await request<{ draft: Pick<TaskDraft, "title" | "description"> }>(
+    "/api/local/ai/issue-draft",
+    { method: "POST", body: JSON.stringify({ notes }) },
+  );
+  return draft;
+}
+
 export async function getTaskboardRevision(
   since: number,
   signal?: AbortSignal,
