@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import { getAiChatCatalog } from "../api";
 import { useTaskboardI18n } from "../i18n";
-import { taskboardStorage } from "../storage";
+import { DISPATCH_MODEL_STORAGE_KEY, taskboardStorage } from "../storage";
 import type { AiChatModel } from "../types";
 
-const STORAGE_KEY = "taskboard.dispatch-model";
-
 export function readDispatchModel() {
-  return taskboardStorage.getItem(STORAGE_KEY) ?? "";
+  return taskboardStorage.getItem(DISPATCH_MODEL_STORAGE_KEY) ?? "";
 }
 
 export function DispatchModelSettings() {
@@ -44,8 +42,8 @@ export function DispatchModelSettings() {
           value={model}
           onChange={(event) => {
             const value = event.currentTarget.value;
-            if (value) taskboardStorage.setItem(STORAGE_KEY, value);
-            else taskboardStorage.removeItem(STORAGE_KEY);
+            if (value) taskboardStorage.setItem(DISPATCH_MODEL_STORAGE_KEY, value);
+            else taskboardStorage.removeItem(DISPATCH_MODEL_STORAGE_KEY);
             setModel(value);
           }}
         >
