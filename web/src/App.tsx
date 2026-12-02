@@ -26,12 +26,14 @@ import {
   deleteArchivedTask as deleteArchivedTaskRequest,
   deleteProjectLabel as deleteProjectLabelRequest,
   deleteProject as deleteProjectRequest,
+  dispatchIssueToCodex,
   getAiChatCatalog,
   getCodexThreadProgress,
   getJiraConnection,
   getTaskboardRevision,
   getTaskboardMetadata,
   listArchivedTasks,
+  listComments,
   listDevelopmentContexts,
   listDeviceWorkspaces,
   listProjects,
@@ -62,7 +64,7 @@ import {
 } from "./components/BoardCardDisplayMenu";
 import { DashboardView } from "./components/DashboardView";
 import { ProjectReadmeView } from "./components/ProjectReadmeView";
-import { IssueListView } from "./components/IssueListView";
+import { IssueListView, type IssueListScope } from "./components/IssueListView";
 import { JiraConnectionDialog } from "./components/JiraConnectionDialog";
 import { ArchivedTasksColumn, OtherTasksPanel } from "./components/OtherTasksPanel";
 import {
@@ -747,6 +749,7 @@ export function App() {
   const [localAiChatAvailable, setLocalAiChatAvailable] = useState(false);
   const [aiImportReadyProjectId, setAiImportReadyProjectId] = useState<string | null>(null);
   const [aiThreads, setAiThreads] = useState<AiChatThread[]>([]);
+  const [dispatchedAiThread, setDispatchedAiThread] = useState<AiChatThread | null>(null);
   const [aiOpenThreadRequest, setAiOpenThreadRequest] = useState<AiChatOpenThreadRequest | null>(null);
   const aiOpenThreadRequestSequenceRef = useRef(0);
   const handleAiOpenThreadRequestHandled = useCallback((requestId: number) => {
@@ -860,6 +863,7 @@ export function App() {
   const undoStackRef = useRef<UndoOperation[]>([]);
   const undoInFlightRef = useRef(false);
   const dragRegionRef = useRef<HTMLDivElement>(null);
+  const [issueListScope, setIssueListScope] = useState<IssueListScope>("all");
   const issueListRef = useRef<HTMLDivElement>(null);
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const boardColumnScrollRefs = useRef<Partial<Record<TaskStatus, HTMLDivElement | null>>>({});
@@ -1847,7 +1851,7 @@ export function App() {
         return;
       }
 
-      if (message.type === "taskboard:thread-prepared" && message.payload) {
+      if (message.type === "taskboard:thread-started" && message.payload) {
         setOpeningThreadTaskId(null);
         return;
       }
@@ -2376,6 +2380,7 @@ export function App() {
   }, [otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
 
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
+  const detailAiThreadId = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0]?.id : undefined;
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
     const storageKey = issueReadStorageKey(issueReadMode, task);
     const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
@@ -3004,6 +3009,36 @@ export function App() {
     }
   }
 
+  function openDispatchedAiThread(threadId: string) {
+    aiOpenThreadRequestSequenceRef.current += 1;
+    setAiOpenThreadRequest({ threadId, requestId: aiOpenThreadRequestSequenceRef.current });
+  }
+
+  async function dispatchStandaloneIssue(task: Task) {
+    const { thread } = await dispatchIssueToCodex(task.id);
+    if (isAllProjects) openTaskDetail(task);
+    setDispatchedAiThread(thread);
+    openDispatchedAiThread(thread.id);
+  }
+
+  function dispatchTaskComment(task: Task, comment: { id: string }) {
+    void dispatchIssueToCodex(task.id, comment.id).then(({ thread }) => {
+      setDispatchedAiThread(thread);
+      showToast(text("评论已交给 Codex。", "Comment sent to Codex."), {
+        label: text("查看执行", "View run"),
+        run: () => openDispatchedAiThread(thread.id),
+      });
+    }, (error) => {
+      showToast(text(
+        `评论已保存，提交给 Codex 失败。${errorMessage(error)}`,
+        `Comment saved. Sending it to Codex failed. ${errorMessage(error)}`,
+      ), {
+        label: text("重试", "Retry"),
+        run: () => dispatchTaskComment(task, comment),
+      });
+    });
+  }
+
   function expandCodexSidebar() {
     if (!embedded || window.parent === window) return;
     postEmbeddedHostMessage({ type: "taskboard:expand-sidebar" });
@@ -3038,6 +3073,7 @@ export function App() {
   }
 
   async function openTaskInThread(task: Task) {
+    if (openingThreadTaskId) return;
     const standalone = !embedded || window.parent === window;
     const projectless = task.projectId === GLOBAL_PROJECT_ID;
     const taskboardProject = projects.find((project) => project.id === task.projectId);
@@ -3072,35 +3108,37 @@ export function App() {
       }
       codexProjectContext = identity;
     }
-    let workspacePath = projectless
-      ? undefined
-      : task.developmentContext?.type === "worktree"
-        ? task.developmentContext.path
-        : codexProjectContext?.workspacePath
-          ?? deviceWorkspacePaths[task.projectId]
-          ?? taskboardProject?.workspacePath;
-    const embeddedInstruction = text(
-      `[$manage-taskboard](${manageTaskboardSkillPath}) 议题 ID：${task.identifier}`,
-      `[$manage-taskboard](${manageTaskboardSkillPath}) Issue ID: ${task.identifier}`,
-    );
-
-    if (
-      !projectless
-      && task.developmentContext?.type === "worktree"
-      && codexProjectContext?.codexProjectKind !== "remote"
-    ) {
-      const expectedWorktreePath = task.developmentContext.path;
+    if (codexProjectContext?.codexProjectKind === "remote" && !codexProjectContext.workspacePath) {
+      setActionError(text(
+        "SSH 远程项目缺少精确工作目录映射。",
+        "The SSH remote project is missing its exact workspace mapping.",
+      ));
+      return;
+    }
+    if (standalone && codexProjectContext?.codexProjectKind === "remote") {
+      setActionError(text(
+        "请在 Codex App 中打开该 SSH 远程项目的新对话。",
+        "Open the new SSH remote project conversation in the Codex app.",
+      ));
+      return;
+    }
+    setOpeningThreadTaskId(task.id);
+    setActionError(null);
+    let sentToHost = false;
+    try {
+      if (standalone && localAiChatAvailable) {
+        await dispatchStandaloneIssue(task);
+        return;
+      }
       const baseWorkspacePath = codexProjectContext?.workspacePath
         ?? deviceWorkspacePaths[task.projectId]
         ?? taskboardProject?.workspacePath;
-      if (standalone) {
-        const worktreeExists = developmentScan.contexts.some((context) => (
-          context.type === "worktree" && context.path === expectedWorktreePath
-        ));
-        if (!worktreeExists) workspacePath = developmentScan.workspacePath ?? baseWorkspacePath;
-      } else {
-        try {
-          const scan = await listDevelopmentContexts(
+      let workspacePath = projectless ? undefined : baseWorkspacePath;
+      if (!projectless && task.developmentContext?.type === "worktree") {
+        const expectedWorktreePath = task.developmentContext.path;
+        workspacePath = expectedWorktreePath;
+        if (codexProjectContext?.codexProjectKind !== "remote") {
+          const scan = standalone ? developmentScan : await listDevelopmentContexts(
             task.projectId,
             codexProjectContext?.codexProjectId,
             hostContext?.threadId ?? undefined,
@@ -3110,53 +3148,60 @@ export function App() {
           const worktreeExists = scan.contexts.some((context) => (
             context.type === "worktree" && context.path === expectedWorktreePath
           ));
-          if (!worktreeExists) workspacePath = scan.workspacePath ?? baseWorkspacePath;
-        } catch (error) {
-          setActionError(errorMessage(error));
-          return;
+          if (!worktreeExists) {
+            if (!standalone) {
+              throw new Error(text(
+                "议题绑定的 worktree 已不可用，请重新关联后提交给 Codex。",
+                "The issue's worktree is unavailable. Reconnect it before sending the issue to Codex.",
+              ));
+            }
+            workspacePath = scan.workspacePath ?? baseWorkspacePath;
+          }
         }
       }
-    }
-
-    if (codexProjectContext?.codexProjectKind === "remote" && !codexProjectContext.workspacePath) {
-      setActionError(text(
-        "SSH 远程项目缺少精确工作目录映射。",
-        "The SSH remote project is missing its exact workspace mapping.",
-      ));
-      return;
-    }
-    if (openingThreadTaskId) return;
-    if (standalone) {
-      if (codexProjectContext?.codexProjectKind === "remote") {
-        setActionError(text(
-          "请在 Codex App 中打开该 SSH 远程项目的新对话。",
-          "Open the new SSH remote project conversation in the Codex app.",
-        ));
+      const comments = await listComments(task.id);
+      const latestFeedback = comments.filter((comment) => comment.authorType === "user").at(-1);
+      const embeddedInstruction = [
+        text(`处理 Taskboard 任务「${task.title}」(${task.identifier})`, `Work on the Taskboard issue “${task.title}” (${task.identifier})`),
+        `[$manage-taskboard](${manageTaskboardSkillPath})`,
+        text(
+          "请用 taskctl 读取最新议题、评论和附件，并按议题状态和工作区处理。",
+          "Use taskctl to read the current issue, comments, and attachments, then follow its status and workspace.",
+        ),
+        task.description.trim() && text(`任务描述\n${task.description.trim()}`, `Issue description\n${task.description.trim()}`),
+        latestFeedback?.body.trim() && text(
+          `最新用户反馈（${latestFeedback.authorName}）\n${latestFeedback.body.trim()}`,
+          `Latest user feedback (${latestFeedback.authorName})\n${latestFeedback.body.trim()}`,
+        ),
+      ].filter(Boolean).join("\n\n");
+      if (standalone) {
+        const deepLink = new URL("codex://threads/new");
+        if (workspacePath) deepLink.searchParams.set("path", workspacePath);
+        deepLink.searchParams.set("prompt", embeddedInstruction);
+        window.location.assign(deepLink.toString());
         return;
       }
-      const deepLink = new URL("codex://threads/new");
-      if (workspacePath) deepLink.searchParams.set("path", workspacePath);
-      deepLink.searchParams.set("prompt", embeddedInstruction);
-      window.location.assign(deepLink.toString());
-      return;
+      postEmbeddedHostMessage({
+        type: "taskboard:create-thread",
+        payload: {
+          taskId: task.id,
+          identifier: task.identifier,
+          title: task.title,
+          instruction: embeddedInstruction,
+          projectless,
+          codexProjectId: codexProjectContext?.codexProjectId,
+          codexProjectKind: codexProjectContext?.codexProjectKind ?? "local",
+          codexHostId: codexProjectContext?.codexHostId ?? "local",
+          codexProjectWorkspacePath: codexProjectContext?.workspacePath,
+          workspacePath,
+        },
+      });
+      sentToHost = true;
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      if (!sentToHost) setOpeningThreadTaskId(null);
     }
-    setOpeningThreadTaskId(task.id);
-    setActionError(null);
-    postEmbeddedHostMessage({
-      type: "taskboard:create-thread",
-      payload: {
-        taskId: task.id,
-        identifier: task.identifier,
-        title: task.title,
-        instruction: embeddedInstruction,
-        projectless,
-        codexProjectId: codexProjectContext?.codexProjectId,
-        codexProjectKind: codexProjectContext?.codexProjectKind ?? "local",
-        codexHostId: codexProjectContext?.codexHostId ?? "local",
-        codexProjectWorkspacePath: codexProjectContext?.workspacePath,
-        workspacePath,
-      },
-    });
   }
 
   function changeProject(projectId: string) {
@@ -3754,6 +3799,10 @@ export function App() {
             onOpenThread={openThread}
             onOpenLegacyLocalThread={openLegacyLocalThread}
             onOpenInThread={openTaskInThread}
+            onOpenAiRun={localAiChatAvailable && detailAiThreadId
+              ? () => openDispatchedAiThread(detailAiThreadId)
+              : undefined}
+            onDispatchComment={localAiChatAvailable ? dispatchTaskComment : undefined}
             onCopy={(text, message) => void copyText(text, message)}
             openingThread={openingThreadTaskId === detailTask.id}
             onError={setActionError}
@@ -3828,6 +3877,8 @@ export function App() {
             presentations={taskPresentations}
             currentUser={currentUser}
             hasActiveFilters={hasActiveTaskFilters}
+            scope={issueListScope}
+            onScopeChange={setIssueListScope}
             onOpenTask={openTaskDetail}
             onOpenConversation={openTaskConversation}
             onUpdate={updateTaskProperties}
@@ -4237,6 +4288,7 @@ export function App() {
             issueId={detailTaskId}
             codexProjectIdentity={selectedCodexProjectIdentity}
             onThreadsChange={setAiThreads}
+            dispatchedThread={dispatchedAiThread}
             openThreadRequest={aiOpenThreadRequest}
             onOpenThreadRequestHandled={handleAiOpenThreadRequestHandled}
           />

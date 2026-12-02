@@ -174,6 +174,7 @@ export class AiChatService {
     this.active = new Map();
     this.listeners = new Map();
     this.completions = new Map();
+    this.issueDispatches = new Map();
     this.unsubscribeAppServer = this.appServer.subscribe((notification, child) => {
       this.#handleAppServerNotification(this.appServer, notification, child);
     });
@@ -205,6 +206,81 @@ export class AiChatService {
 
   listThreads() {
     return this.database.listAiChatThreads();
+  }
+
+  dispatchIssue(task, comment, target, isCommentDispatch) {
+    const dispatch = (this.issueDispatches.get(task.id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        const binding = task.threadBinding;
+        const nativeThreadId = binding?.threadId ?? task.legacyLocalThreadId ?? task.threadId;
+        const codexThreadId = nativeThreadId?.replace(/^(?:local|cloud):/i, "");
+        const workspaceHint = binding?.workspacePath ?? task.developmentContext?.path;
+        const resolved = await this.resolveContext(task.projectId, task.id, target, workspaceHint);
+        const threads = this.listThreads().filter((thread) => (
+          thread.origin.issueId === task.id && thread.origin.projectId === task.projectId
+          && (thread.origin.codexHostId ?? "local") === (target?.codexHostId ?? "local")
+          && thread.origin.workspacePath === resolved.workspacePath
+          && thread.sandbox === "workspace-write"
+        ));
+        let thread = codexThreadId
+          ? threads.find((candidate) => candidate.codexThreadId === codexThreadId)
+          : threads[0];
+        if (!thread) {
+          thread = await this.createThread({
+            ...target,
+            projectId: task.projectId,
+            issueId: task.id,
+            title: task.title.slice(0, 160),
+          }, resolved);
+          if (codexThreadId) {
+            thread = this.database.updateAiChatThread(thread.id, { codexThreadId });
+          }
+        }
+        if (isCommentDispatch) {
+          const previous = this.database.listAiChatEvents(thread.id).findLast((event) => (
+            event.type === "user_message" && event.data?.taskboardCommentId === comment.id
+          ));
+          if (previous) {
+            const run = this.getRun(previous.runId);
+            if (["running", "completed"].includes(run.status)) return { thread, run };
+          }
+        }
+        if (thread.currentRun) {
+          await this.completions.get(thread.currentRun.id);
+        }
+        const message = [
+          `请处理 Taskboard 任务「${task.title}」（${task.identifier}）。`,
+          "请处理此请求并汇报结果。仅在需要更多上下文或更新任务状态时，通过当前看板核对议题与工作区。",
+          comment && `本次用户反馈（${comment.authorName}）\n${comment.body}`,
+          comment?.attachments?.length && `评论附件\n${comment.attachments.map((asset) => (
+            `- ${asset.filename}（附件 ID ${asset.id}）`
+          )).join("\n")}`,
+          binding && `已绑定的 Codex 项目\n${JSON.stringify(binding)}`,
+          task.description && `任务说明\n${task.description}`,
+        ].filter(Boolean).join("\n\n").replaceAll(SKILL_MARKER, "").slice(0, 100_000);
+        thread = this.getThread(thread.id);
+        if (this.#threadIsActive(thread)) {
+          throw new ApiError(409, "THREAD_BUSY", "The issue has a running Codex turn");
+        }
+        const prompt = buildCodexPrompt(thread, { message }, this.manageTaskboardSkillPath);
+        const run = await this.#startAppServerRun({
+          thread,
+          resolved,
+          appServer: this.#runtimeForTarget(resolved).appServer,
+          userInput: [{ type: "text", text: prompt }],
+          userEvent: {
+            content: message,
+            ...(isCommentDispatch ? { data: { taskboardCommentId: comment.id } } : {}),
+          },
+        });
+        return { thread: this.getThread(thread.id), run };
+      });
+    this.issueDispatches.set(task.id, dispatch);
+    void dispatch.finally(() => {
+      if (this.issueDispatches.get(task.id) === dispatch) this.issueDispatches.delete(task.id);
+    }).catch(() => {});
+    return dispatch;
   }
 
   getThread(threadId) {
@@ -324,7 +400,7 @@ export class AiChatService {
 
     let resolved;
     try {
-      resolved = await this.resolveContext(projectId, thread?.origin.issueId, codexTarget);
+      resolved = await this.resolveContext(projectId, thread?.origin.issueId, codexTarget, thread?.origin.workspacePath);
     } catch (error) {
       if (error instanceof ApiError && ["PROJECT_NOT_FOUND", "AI_CHAT_ISSUE_NOT_FOUND"].includes(error.code)) {
         throw new ApiError(400, "INVALID_COMPOSER_QUERY", "Composer project is invalid");
@@ -365,9 +441,9 @@ export class AiChatService {
     return this.getThread(threadId);
   }
 
-  async createThread(input) {
+  async createThread(input, resolvedContext) {
     const codexTarget = input.codexProjectKind === "remote" ? input : undefined;
-    const resolved = await this.resolveContext(input.projectId, input.issueId, codexTarget);
+    const resolved = resolvedContext ?? await this.resolveContext(input.projectId, input.issueId, codexTarget);
     const catalog = await this.getCatalog(input.projectId, resolved, codexTarget);
     const model = this.#resolveModel(catalog, input.model);
     const reasoningEffort = input.reasoningEffort ?? model.defaultReasoningEffort;
@@ -464,6 +540,7 @@ export class AiChatService {
       thread.origin.projectId,
       thread.origin.issueId,
       codexTarget,
+      thread.origin.workspacePath,
     );
     const catalog = await this.getCatalog(thread.origin.projectId, resolved, codexTarget);
 
@@ -919,6 +996,7 @@ export class AiChatService {
       thread.origin.projectId,
       thread.origin.issueId,
       codexTarget,
+      thread.origin.workspacePath,
     );
     const runtime = this.#runtimeForTarget(resolved);
     thread = this.getThread(thread.id);

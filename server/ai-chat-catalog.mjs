@@ -14,6 +14,7 @@ import { ApiError } from "../shared/api-fields.mjs";
 const execFileAsync = promisify(execFile);
 const CATALOG_TIMEOUT_MS = 10_000;
 const CATALOG_MAX_BUFFER = 2 * 1024 * 1024;
+const MODEL_CATALOG_MAX_BUFFER = 8 * 1024 * 1024;
 const COMPOSER_CONTRACT_VERSION = "composer.v1";
 const SLASH_COMMAND_CATALOG_URL = new URL("./codex-slash-commands-0.139.0.json", import.meta.url);
 let slashCommandCatalogPromise;
@@ -1001,7 +1002,7 @@ export async function discoverAiCatalog({
       env: environment,
       encoding: "utf8",
       timeout: CATALOG_TIMEOUT_MS,
-      maxBuffer: CATALOG_MAX_BUFFER,
+      maxBuffer: MODEL_CATALOG_MAX_BUFFER,
       windowsHide: true,
     }),
     listSkills(codexExecutable, workspacePath, environment),

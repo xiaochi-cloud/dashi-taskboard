@@ -310,7 +310,7 @@ test("only a loopback Taskboard iframe can request native automation", () => {
   );
 });
 
-test("issues open an unsent native Codex composer in the confirmed project", () => {
+test("issues submit the contextual prompt in the confirmed native Codex project", () => {
   const createThreadSource = source.slice(
     source.indexOf("async function createThreadForTask"),
     source.indexOf("function buildAutomationHostPayload"),
@@ -346,9 +346,9 @@ test("issues open an unsent native Codex composer in the confirmed project", () 
     /if \(!projectless && codexProjectKind === "remote"\) \{[\s\S]*?codexHostId = typeof payload\?\.codexHostId[\s\S]*?codexProjectWorkspacePath[\s\S]*?await waitForRemoteProject\(requestedProjectId, codexHostId, codexProjectWorkspacePath\);/,
   );
   assert.match(source, /const focusComposerNonce = crypto\.randomUUID\(\)/);
-  assert.match(createThreadSource, /type: "navigate-to-route",\s*path: "\/",\s*state: \{\s*focusComposerNonce,\s*prefillPrompt: instruction,/);
-  assert.match(createThreadSource, /type: "taskboard:thread-prepared", payload: \{ taskId \}/);
-  assert.doesNotMatch(createThreadSource, /start-task-conversation|previousThreadId|threadId:/);
+  assert.match(createThreadSource, /type: "navigate-to-route",\s*path: "\/",\s*state: \{\s*focusComposerNonce,\s*prefillPrompt: prompt,/);
+  assert.match(createThreadSource, /await requestHost\("start-task-conversation", \{\s*taskId,\s*previousThreadId,\s*codexHostId,\s*projectless,\s*targetRoot,\s*instruction: prompt,\s*title,/);
+  assert.match(createThreadSource, /type: "taskboard:thread-started", payload: \{ taskId \}/);
   assert.match(webApp, /title: task\.title,/);
   assert.match(webApp, /instruction: embeddedInstruction,/);
   assert.match(webApp, /type: "taskboard:create-thread"/);

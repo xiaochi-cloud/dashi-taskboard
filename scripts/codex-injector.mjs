@@ -2273,6 +2273,7 @@ async function startTaskConversationViaCdp(cdp, executionContextId, request) {
     return `${withoutTrailingSlash[0].toLowerCase()}${withoutTrailingSlash.slice(1)}`;
   };
   const normalizedTargetRoot = normalizeWorkspaceRoot(targetRoot);
+  const normalizedInstruction = instruction.replace(/\s+/g, " ").trim();
   const deadline = Date.now() + 8_000;
   let submitted = false;
   while (Date.now() < deadline) {
@@ -2292,7 +2293,7 @@ async function startTaskConversationViaCdp(cdp, executionContextId, request) {
           !root
           || conversationId
           || !editor
-          || (editor.innerText || "") !== ${JSON.stringify(instruction)}
+          || (editor.innerText || "").replace(/\\s+/g, " ").trim() !== ${JSON.stringify(normalizedInstruction)}
         ) return false;
         editor.focus();
         return true;

@@ -198,8 +198,8 @@ export function taskCardPresentation(
     conversations,
     unread,
     processing: {
-      running: task.status === "in_progress"
-        && (Boolean(running) || taskNativeSession?.running === true),
+      running: Boolean(runningAi) || (task.status === "in_progress"
+        && (Boolean(running) || taskNativeSession?.running === true)),
       completed: latestTodo?.completed ?? null,
       total: latestTodo?.total ?? null,
       startedAt: runningAi?.currentRun?.startedAt ?? null,

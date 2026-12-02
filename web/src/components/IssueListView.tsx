@@ -1,16 +1,18 @@
-import { useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { assigneeTargetForActor } from "../actors";
 import { taskPriorityLabel, taskStatusLabel, useTaskboardI18n } from "../i18n";
 import { labelPresentation } from "../labels";
 import type { TaskCardPresentation } from "../taskConversations";
-import { TASK_PRIORITIES, TASK_STATUSES, type ActorIdentity, type Task, type TaskDraft, type TaskStatus } from "../types";
+import { TASK_PRIORITIES, type ActorIdentity, type Task, type TaskDraft, type TaskStatus } from "../types";
 import { ActorAvatar } from "./ActorAvatar";
 import { LinearIcon } from "./LinearIcon";
 import { DueDateIcon, PriorityIcon, StatusIcon } from "./SemanticIcons";
 import { TaskConversationMenu } from "./TaskConversationMenu";
 import { TaskPropertyPicker } from "./TaskPropertyPicker";
 
-const COLLAPSED_BY_DEFAULT = new Set<TaskStatus>(["backlog", "done", "canceled"]);
+const STATUS_ORDER: TaskStatus[] = ["in_progress", "in_review", "blocked", "todo", "backlog", "done", "canceled"];
+const COLLAPSED_BY_DEFAULT = new Set<TaskStatus>(["done", "canceled"]);
+export type IssueListScope = "all" | "mine" | "ai" | "review";
 
 interface IssueListViewProps {
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -18,6 +20,8 @@ interface IssueListViewProps {
   presentations: Record<string, TaskCardPresentation>;
   currentUser: ActorIdentity;
   hasActiveFilters: boolean;
+  scope: IssueListScope;
+  onScopeChange: (scope: IssueListScope) => void;
   onOpenTask: (task: Task) => void;
   onOpenConversation: (conversation: TaskCardPresentation["conversations"][number]) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
@@ -38,6 +42,8 @@ export function IssueListView({
   presentations,
   currentUser,
   hasActiveFilters,
+  scope,
+  onScopeChange,
   onOpenTask,
   onOpenConversation,
   onUpdate,
@@ -46,8 +52,23 @@ export function IssueListView({
   const [collapsed, setCollapsed] = useState(() => new Set(COLLAPSED_BY_DEFAULT));
   const [priorityMenuTaskId, setPriorityMenuTaskId] = useState<string | null>(null);
 
-  function stopRow(event: MouseEvent | KeyboardEvent) {
-    event.stopPropagation();
+  const scopedTasks: Record<IssueListScope, Task[]> = {
+    all: tasks,
+    mine: tasks.filter((task) => assigneeTargetForActor(task.assignee, currentUser) === "current-user"),
+    ai: tasks.filter((task) => task.assignee.type === "agent" || presentations[task.id]?.processing.running),
+    review: tasks.filter((task) => task.status === "in_review"),
+  };
+  const scopes: { value: IssueListScope; label: string }[] = [
+    { value: "all", label: text("全部", "All issues") },
+    { value: "mine", label: text("我负责", "Assigned to me") },
+    { value: "ai", label: text("AI 协作", "AI work") },
+    { value: "review", label: text("待确认", "Needs review") },
+  ];
+  const groups = new Map<TaskStatus, Task[]>();
+  for (const task of scopedTasks[scope]) {
+    const group = groups.get(task.status);
+    if (group) group.push(task);
+    else groups.set(task.status, [task]);
   }
 
   function toggleStatus(status: TaskStatus) {
@@ -61,9 +82,25 @@ export function IssueListView({
 
   return (
     <div className="issue-list-view" ref={scrollRef}>
+      <div className="issue-list-scopes" role="group" aria-label={text("议题快捷筛选", "Quick issue filters")}>
+        {scopes.map(({ value, label }) => (
+          <button key={value} type="button" aria-pressed={scope === value} onClick={() => onScopeChange(value)}>
+            {label}
+            <span>{scopedTasks[value].length}</span>
+          </button>
+        ))}
+      </div>
       <div className="issue-list-groups">
-        {TASK_STATUSES.map((status) => {
-          const statusTasks = tasks.filter((task) => task.status === status);
+        {groups.size === 0 && (
+          <div className="issue-list-empty" role="status">
+            {hasActiveFilters || scope !== "all"
+              ? text("当前筛选下没有匹配议题", "No issues match the current filters")
+              : text("暂无议题", "No issues yet")}
+          </div>
+        )}
+        {STATUS_ORDER.map((status) => {
+          const statusTasks = groups.get(status);
+          if (!statusTasks) return null;
           const isCollapsed = collapsed.has(status);
           const statusLabel = taskStatusLabel(language, status);
           return (
@@ -72,31 +109,33 @@ export function IssueListView({
                 <LinearIcon name={isCollapsed ? "chevronRight" : "chevronDown"} />
                 <span className="issue-list-status-icon"><StatusIcon status={status} color="currentColor" size={14} /></span>
                 <strong>{statusLabel}</strong>
-                <span>{statusTasks.length}</span>
+                <span className="issue-list-group-count">{statusTasks.length}</span>
               </button>
               {!isCollapsed && (
-                <div className="issue-list-rows">
-                  {statusTasks.length ? statusTasks.map((task) => {
-                    const assigneeTarget = assigneeTargetForActor(task.assignee, currentUser) ?? "current-user";
+                <ul className="issue-list-rows">
+                  {statusTasks.map((task) => {
+                    const presentation = presentations[task.id];
+                    const processing = presentation?.processing;
+                    const assigneeTarget = assigneeTargetForActor(task.assignee, currentUser) ?? "";
                     const displayIdentifier = task.externalKey ?? task.identifier;
                     return (
-                      <div
-                        className={`issue-list-row${presentations[task.id]?.unread ? " is-unread" : ""}`}
-                        role="button"
-                        tabIndex={0}
-                        key={task.id}
-                        onClick={() => onOpenTask(task)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") onOpenTask(task);
-                        }}
-                      >
-                        <span className="issue-list-title-cell">
+                      <li className={`issue-list-row${presentation?.unread ? " is-unread" : ""}`} key={task.id}>
+                        <button className="issue-list-title-cell" type="button" onClick={() => onOpenTask(task)} title={task.title}>
                           <small>{displayIdentifier}</small>
                           <strong>{task.title}</strong>
-                          {presentations[task.id]?.unread && <span className="task-unread-dot" aria-label={text("有未读更新", "Unread updates")} />}
-                        </span>
+                          {presentation?.unread && <span className="task-unread-dot" role="img" aria-label={text("有未读更新", "Unread updates")} />}
+                        </button>
                         <span className="issue-list-metadata" aria-label={text("议题属性", "Issue properties")}>
-                          <span className="issue-list-priority-control" onClick={stopRow} onKeyDown={stopRow}>
+                          {processing?.running && (
+                            <span className="issue-list-processing">
+                              <span aria-hidden="true" />
+                              {text("AI 处理中", "AI working")}
+                              {processing.total !== null && processing.total > 0 && processing.completed !== null
+                                ? ` ${processing.completed}/${processing.total}`
+                                : ""}
+                            </span>
+                          )}
+                          <span className="issue-list-priority-control">
                             <TaskPropertyPicker
                               value={task.priority}
                               options={TASK_PRIORITIES.map((priority) => ({
@@ -126,7 +165,7 @@ export function IssueListView({
                             {task.labels.length > 2 && <b>+{task.labels.length - 2}</b>}
                           </span>
                           {task.dueDate && (
-                            <label className="issue-list-date" onClick={stopRow}>
+                            <label className="issue-list-date">
                               <DueDateIcon color="currentColor" size={12} />
                               <span>{calendarDate(task.dueDate, locale)}</span>
                               <input
@@ -141,17 +180,19 @@ export function IssueListView({
                             </label>
                           )}
                           <TaskConversationMenu
-                            conversations={presentations[task.id]?.conversations ?? []}
+                            conversations={presentation?.conversations ?? []}
                             onOpenConversation={onOpenConversation}
                           />
-                          <label className="issue-list-assignee" title={task.assignee.name} onClick={stopRow}>
+                          <label className="issue-list-assignee" title={task.assignee.name}>
                             <ActorAvatar actor={task.assignee} />
+                            <span>{task.assignee.name}</span>
                             <select
                               aria-label={text(`${displayIdentifier} 负责人`, `${displayIdentifier} assignee`)}
                               value={assigneeTarget}
                               disabled={task.source === "jira"}
                               onChange={(event) => void onUpdate(task, { assigneeTarget: event.target.value as "current-user" | "codex-agent" }).catch(() => {})}
                             >
+                              {!assigneeTarget && <option value="" disabled>{task.assignee.name}</option>}
                               <option value="current-user">{currentUser.name}</option>
                               <option value="codex-agent">Codex Agent</option>
                             </select>
@@ -166,16 +207,10 @@ export function IssueListView({
                         >
                           {createdDate(task.createdAt, locale)}
                         </time>
-                      </div>
+                      </li>
                     );
-                  }) : (
-                    <div className="issue-list-empty">
-                      {hasActiveFilters
-                        ? text("当前筛选下没有匹配议题", "No issues match the current filters")
-                        : text(`没有${statusLabel}议题`, `No ${statusLabel.toLowerCase()} issues`)}
-                    </div>
-                  )}
-                </div>
+                  })}
+                </ul>
               )}
             </section>
           );

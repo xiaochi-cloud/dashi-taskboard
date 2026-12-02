@@ -1270,7 +1270,14 @@
       || pendingThreadCreation
     ) return;
     pendingThreadCreation = taskId;
+    let closedTaskboard = false;
     try {
+      if (taskboardOrigin !== managedTaskboardOrigin() || !hasLiveHostBinding()) {
+        throw hostError(
+          "请通过本机 Taskboard 启动器提交 Codex 请求",
+          "Use the local Taskboard launcher to submit a Codex request",
+        );
+      }
       const bridge = window.electronBridge;
       if (!bridge || typeof bridge.sendMessageFromView !== "function") {
         throw new Error(hostText(
@@ -1279,14 +1286,19 @@
         ));
       }
 
+      let codexHostId = "local";
+      let targetProjectId = "";
+      let targetRoot = "";
       if (!projectless && codexProjectKind === "remote") {
-        const codexHostId = typeof payload?.codexHostId === "string"
+        codexHostId = typeof payload?.codexHostId === "string"
           ? payload.codexHostId.trim()
           : "";
         const codexProjectWorkspacePath = typeof payload?.codexProjectWorkspacePath === "string"
           ? payload.codexProjectWorkspacePath.trim()
           : "";
         await waitForRemoteProject(requestedProjectId, codexHostId, codexProjectWorkspacePath);
+        targetProjectId = requestedProjectId;
+        targetRoot = codexProjectWorkspacePath;
       } else if (!projectless) {
         const target = await resolveNativeProject(requestedProjectId, workspacePath);
         if (!target) {
@@ -1295,27 +1307,59 @@
             "The target project or worktree is not mapped in Codex",
           ));
         }
-        const { projectId, targetRoot } = target;
+        const { projectId } = target;
+        targetRoot = target.targetRoot;
         bridge.sendMessageFromView({
           type: "electron-add-new-workspace-root-option",
           root: targetRoot,
         });
         lastNativeProjectId = await waitForNativeProject(targetRoot, projectId);
+        targetProjectId = projectId;
       }
 
+      const previousThreadId = normalizeThreadId(
+        activeThreadRow()?.getAttribute("data-app-action-sidebar-thread-id") || threadIdFromLocation(),
+      );
+      const bindingContext = projectless
+        ? hostText(
+          "当前为无项目对话。若缺少完整的 Codex 项目绑定，请先读取议题和反馈，并明确说明认领所需的项目映射。",
+          "This conversation has no project. If a complete Codex binding is unavailable, read the issue and feedback and report the project mapping needed to claim it.",
+        )
+        : hostText(
+          "Codex 项目绑定信息如下，threadId 取当前 CODEX_THREAD_ID。",
+          "Use these Codex project binding fields and the current CODEX_THREAD_ID.",
+        ) + "\n" + JSON.stringify({
+          codexProjectId: targetProjectId,
+          codexProjectKind,
+          codexHostId,
+          workspacePath: targetRoot,
+        });
+      const prompt = instruction + "\n\n" + bindingContext;
       closeTaskboard(false);
+      closedTaskboard = true;
       const focusComposerNonce = crypto.randomUUID();
       await dispatchHostMessage({
         type: "navigate-to-route",
         path: "/",
         state: {
           focusComposerNonce,
-          prefillPrompt: instruction,
+          prefillPrompt: prompt,
           ...(projectless ? { project: null } : {}),
         },
       });
-      postToFrame({ type: "taskboard:thread-prepared", payload: { taskId } });
+      const result = await requestHost("start-task-conversation", {
+        taskId,
+        previousThreadId,
+        codexHostId,
+        projectless,
+        targetRoot,
+        instruction: prompt,
+        title,
+      }, 60_000);
+      lastNativeThreadId = result.threadId;
+      postToFrame({ type: "taskboard:thread-started", payload: { taskId } });
     } catch (error) {
+      if (closedTaskboard && !active) openTaskboard();
       postToFrame({
         type: "taskboard:thread-create-error",
         payload: {

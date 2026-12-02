@@ -1500,7 +1500,18 @@ export function createTaskboardServer(options = {}) {
     return payload;
   }
 
-  async function resolveAiChatContext(projectId, issueId, codexTarget) {
+  async function resolveLocalAiWorkspace(resolvedWorkspace, issue, workspaceHint) {
+    if (!workspaceHint || workspaceHint === resolvedWorkspace.workspacePath) {
+      return { ...resolvedWorkspace, issue };
+    }
+    const scan = await scanDevelopmentContexts(resolvedWorkspace.workspacePath, codexProcessEnvironment);
+    if (!scan.contexts.some((context) => context.type === "worktree" && context.path === workspaceHint)) {
+      throw new ApiError(409, "PROJECT_WORKSPACE_CHANGED", "The issue worktree is no longer available in this project");
+    }
+    return { ...resolvedWorkspace, workspacePath: workspaceHint, issue };
+  }
+
+  async function resolveAiChatContext(projectId, issueId, codexTarget, workspaceHint) {
     const config = await cloudConfig.read();
     if (!config.remoteUrl) {
       if (codexTarget?.codexProjectKind === "remote") {
@@ -1553,7 +1564,7 @@ export function createTaskboardServer(options = {}) {
           );
         }
       }
-      return { ...resolvedWorkspace, issue };
+      return resolveLocalAiWorkspace(resolvedWorkspace, issue, workspaceHint);
     }
 
     const projectPayload = await readCloudJson("/api/projects");
@@ -1586,7 +1597,7 @@ export function createTaskboardServer(options = {}) {
       project,
       config.projectMappings,
     );
-    return { ...resolvedWorkspace, issue };
+    return resolveLocalAiWorkspace(resolvedWorkspace, issue, workspaceHint);
   }
 
   const aiChat = new AiChatService({
@@ -2160,6 +2171,39 @@ export function createTaskboardServer(options = {}) {
           return sendJson(response, 201, { thread });
         }
         return methodNotAllowed(response, ["GET", "POST"]);
+      }
+
+      const aiIssueDispatchRoute = pathname.match(/^\/api\/local\/ai\/issues\/([^/]+)\/dispatch$/);
+      if (aiIssueDispatchRoute) {
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        assertNoQuery(url.searchParams, "POST /api/local/ai/issues/:id/dispatch");
+        const taskId = decodeRouteSegment(aiIssueDispatchRoute[1], "Task id");
+        const body = await readJson(request);
+        assertPlainObject(body);
+        assertAllowedKeys(body, new Set(["commentId"]));
+        const commentId = parseAiSetting(body.commentId, "commentId", 128);
+        const cloud = Boolean((await cloudConfig.read()).remoteUrl);
+        const task = cloud
+          ? (await readCloudJson(`/api/tasks/${encodeURIComponent(taskId)}`)).task
+          : database.getTask(taskId);
+        if (!task || task.archivedAt != null) {
+          throw new ApiError(404, "AI_CHAT_ISSUE_NOT_FOUND", "The issue no longer exists");
+        }
+        if (commentId && ["backlog", "done", "canceled"].includes(task.status)) {
+          throw new ApiError(409, "AI_CHAT_ISSUE_INACTIVE", "Move the issue to an active status before sending feedback to Codex");
+        }
+        const comments = cloud
+          ? (await readCloudJson(`/api/tasks/${encodeURIComponent(task.id)}/comments`)).comments
+          : database.listComments(task.id);
+        const comment = commentId
+          ? comments.find((entry) => entry.id === commentId)
+          : comments.findLast((entry) => entry.authorType === "user");
+        if (commentId && comment?.authorType !== "user") {
+          throw new ApiError(404, "AI_CHAT_COMMENT_NOT_FOUND", "The user comment no longer exists");
+        }
+        const binding = task.threadBinding;
+        const target = binding?.codexProjectKind === "remote" ? parseAiExecutionTarget(binding) : undefined;
+        return sendJson(response, 202, await aiChat.dispatchIssue(task, comment, target, Boolean(commentId)));
       }
 
       const aiThreadSummaryRoute = pathname.match(/^\/api\/local\/ai\/threads\/([^/]+)\/summary$/);

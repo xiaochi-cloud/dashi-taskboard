@@ -170,7 +170,9 @@ Windows 上如果自行启动的 Codex 没有任务面板，通常是该实例�
 
 该脚本会在 Codex 侧边栏添加 Taskboard 入口，并在 Codex 的整个主工作区渲染 iframe，包括上下文标题栏区域，因此 Taskboard 自己的页眉不会留下空白条。这个完整的矩形页眉位于 Electron 可拖动层之上，并标记为 `no-drag`；由于 Taskboard 活动时会隐藏原生上下文操作，它自己的操作可以使用正常的边缘内边距，不会产生人为的右侧空隙。原生侧边栏保持挂载，此前页面的选中状态和上下文页眉会暂时隐藏；选择另一个 Codex 页面会恢复它们。
 
-“在对话中打开”会在可用时选择对应的原生 Codex 项目，并打开一个未发送的原生 composer，其中包含 `e-taskboard` 指令和议题的真实标识符。已安装的 Skill 会根据该指令隐式选中，因此 composer 不会添加 `$manage-taskboard` 提及。只有在会话实际处理该议题后，才会记录该会话的归属关系：`taskctl` 读取 Codex 的 `CODEX_THREAD_ID`，并在议题或评论变更上记录该 ID。记录的 ID 可通过 Codex 的原生路由桥接点击。每个议题可以绑定一个 Git 分支或一个 worktree；选项从所选 Codex 项目的仓库扫描，而不是手动输入。该集成使用 Codex 现有的项目、composer 和路由标记；它不会修改 React、替换 `fetch`、加载私有 chunk 或编辑 Codex 数据文件。
+「交给 Codex」会提交议题标题、编号、描述和最新用户反馈。通过 Taskboard 启动器打开时，请求在对应的原生 Codex 项目中提交。启用了本地 AI 的独立看板会在 AI 面板显示执行。活跃议题的评论默认勾选「同时交给 Codex」，仅讨论时可取消勾选。在议题详情点击「查看 Codex 执行」可以回看。
+
+会话更新议题或评论时，`taskctl` 会记录 `CODEX_THREAD_ID`。记录的 ID 可通过 Codex 原生路由打开。每个议题可以绑定一个 Git 分支或 worktree，选项来自对应 Codex 项目的仓库。
 
 要使用不同的 UI 来源，请在用户脚本运行前设置 `window.__CODEX_TASKBOARD_URL__`。
 

@@ -135,6 +135,8 @@ interface TaskDetailProps {
   onOpenThread: (binding: CodexThreadBinding) => void;
   onOpenLegacyLocalThread: (threadId: string) => void;
   onOpenInThread: (task: Task) => void;
+  onOpenAiRun?: () => void;
+  onDispatchComment?: (task: Task, comment: Comment) => void;
   onCopy: (text: string, announcement: string) => void;
   openingThread: boolean;
   onError: (message: TaskDetailError | null) => void;
@@ -413,6 +415,8 @@ export function TaskDetail({
   onOpenThread,
   onOpenLegacyLocalThread,
   onOpenInThread,
+  onOpenAiRun,
+  onDispatchComment,
   onCopy,
   openingThread,
   onError,
@@ -450,6 +454,9 @@ export function TaskDetail({
     ),
   );
   const [changeStatusToTodo, setChangeStatusToTodo] = useState(false);
+  const [sendCommentToCodex, setSendCommentToCodex] = useState(true);
+  const canDispatchComment = Boolean(onDispatchComment)
+    && (changeStatusToTodo || !["backlog", "done", "canceled"].includes(currentTask.status));
   const [submitting, setSubmitting] = useState(false);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -906,6 +913,7 @@ export function TaskDetail({
         relationAnchor = saved;
         setChangeStatusToTodo(false);
       }
+      if (canDispatchComment && sendCommentToCodex) onDispatchComment?.(relationAnchor, nextComment);
       const savedWithRelations = await addMentionRelations(relationAnchor, commentSegments);
       setCurrentTask(savedWithRelations);
       requestAnimationFrame(() => composerRef.current?.focus());
@@ -1631,6 +1639,18 @@ export function TaskDetail({
                     />
                   </div>
                   <div>
+                    {canDispatchComment && (
+                      <label className="comment-status-action">
+                        <input
+                          type="checkbox"
+                          aria-label={text("同时交给 Codex", "Also send to Codex")}
+                          checked={sendCommentToCodex}
+                          disabled={submitting}
+                          onChange={(event) => setSendCommentToCodex(event.target.checked)}
+                        />
+                        {text("同时交给 Codex", "Also send to Codex")}
+                      </label>
+                    )}
                     {currentTask.status !== "todo" && <div className="comment-status-action">
                       <span>{text("改变状态为-等待认领", "Change status to Todo")}</span>
                       <button
@@ -1671,9 +1691,14 @@ export function TaskDetail({
               >
                 <NewConversationIcon color="currentColor" />
                 <span>{openingThread
-                  ? text("正在打开…", "Opening…")
-                  : text("在新对话打开", "Open in new conversation")}</span>
+                  ? text("正在提交…", "Sending…")
+                  : text("交给 Codex", "Send to Codex")}</span>
               </button>
+              {onOpenAiRun && (
+                <button className="detail-open-thread-action" type="button" onClick={onOpenAiRun}>
+                  {text("查看 Codex 执行", "View Codex run")}
+                </button>
+              )}
               {currentTask.externalUrl && (
                 <a
                   className="detail-copy-action detail-external-action"

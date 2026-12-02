@@ -306,6 +306,16 @@ export async function listAiChatThreads(signal?: AbortSignal): Promise<AiChatThr
   return data.threads;
 }
 
+export async function dispatchIssueToCodex(
+  taskId: string,
+  commentId?: string,
+): Promise<{ thread: AiChatThread; run: AiChatRun }> {
+  return request(`/api/local/ai/issues/${encodeURIComponent(taskId)}/dispatch`, {
+    method: "POST",
+    body: JSON.stringify({ commentId }),
+  });
+}
+
 export async function createAiChatThread(input: {
   projectId: string;
   issueId?: string;

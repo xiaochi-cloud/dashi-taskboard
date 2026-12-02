@@ -105,6 +105,7 @@ interface AiChatProps {
   issueId: string | null;
   codexProjectIdentity: CodexProjectIdentity | null;
   onThreadsChange?: (threads: AiChatThread[]) => void;
+  dispatchedThread?: AiChatThread | null;
   openThreadRequest?: AiChatOpenThreadRequest | null;
   onOpenThreadRequestHandled: (requestId: number) => void;
 }
@@ -1233,6 +1234,7 @@ export function AiChat({
   issueId,
   codexProjectIdentity,
   onThreadsChange,
+  dispatchedThread,
   openThreadRequest,
   onOpenThreadRequestHandled,
 }: AiChatProps) {
@@ -1445,6 +1447,10 @@ export function AiChat({
       return [thread, ...next].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     });
   }, []);
+
+  useEffect(() => {
+    if (available && dispatchedThread) replaceThread(dispatchedThread);
+  }, [available, dispatchedThread, replaceThread]);
 
   const observeRunTransitions = useCallback((threadId: string, runs: AiChatRun[]) => {
     let unreadCompletion = false;
