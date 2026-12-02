@@ -94,15 +94,8 @@ test("the CDP bridge exposes only the fixed Taskboard automation operations", ()
   assert.match(source, /reconcileTaskboardAutomation/);
   assert.match(runtimeSource, /request\.action === "automation"/);
   assert.match(source, /function requestCodexAutomationViaCdp/);
-  assert.match(source, /new Set\(\[\s*"list-automations",\s*"automation-create",\s*"automation-update",\s*\]\)/);
-  assert.match(source, /bridge\.sendMessageFromView\(\{\s*type: "fetch",\s*requestId,/);
-  assert.match(source, /method: "POST"/);
-  assert.match(source, /vscode:\/\/codex\/\$\{method\}/);
-  assert.match(source, /body: JSON\.stringify\(params\)/);
-  assert.match(source, /message\.type !== "fetch-response"/);
-  assert.match(source, /message\.responseType/);
-  assert.match(source, /message\.status/);
-  assert.match(source, /message\.bodyJsonString/);
+  assert.match(source, /new Map\(\[\s*\["list-automations", "list"\],\s*\["automation-create", "create"\],\s*\["automation-update", "update"\],\s*\]\)/);
+  assert.match(source, /appServices\?\.localAutomations/);
   assert.doesNotMatch(source, /automation-delete/);
   assert.doesNotMatch(source, /automations\.toml/);
 });

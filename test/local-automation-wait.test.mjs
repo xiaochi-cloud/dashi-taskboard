@@ -72,32 +72,36 @@ async function host(t, { tasks = [todo("448")], existing = true } = {}) {
   const emit = (data) => {
     for (const listener of [...listeners]) listener({ data, stopImmediatePropagation() {} });
   };
+  const codexAutomationMethods = new Map([
+    ["list-automations", "list"],
+    ["automation-create", "create"],
+    ["automation-update", "update"],
+  ]);
+  const localAutomations = Object.fromEntries(Array.from(codexAutomationMethods, ([method, name]) => [
+    name,
+    async (params = {}) => {
+      codexCalls.push({ method, params: clone(params) });
+      if (name === "list") return { items: item ? [item] : [] };
+      const status = params.status ?? "ACTIVE";
+      item = {
+        ...params, id: params.id ?? "native-cron", status,
+        nextRunAt: status === "ACTIVE" ? now + request.intervalMinutes * 60_000 : null,
+      };
+      return { item };
+    },
+  ]));
   const renderer = {
     Date: Clock,
+    document: { querySelectorAll: () => [{ src: "app://-/assets/entry.js" }] },
+    importRendererEntry: async () => ({
+      __webpack_require__: () => ({ appServices: { localAutomations } }),
+    }),
     window: {
       setTimeout, clearTimeout,
       addEventListener: (_name, listener) => listeners.add(listener),
       removeEventListener: (_name, listener) => listeners.delete(listener),
       electronBridge: {
         async sendMessageFromView(message) {
-          if (message.type === "fetch") {
-            const method = message.url.split("/").at(-1);
-            const params = JSON.parse(message.body);
-            codexCalls.push({ method, params: clone(params) });
-            let body;
-            if (method === "list-automations") body = { items: item ? [item] : [] };
-            else if (method === "automation-create" || method === "automation-update") {
-              const status = params.status ?? "ACTIVE";
-              item = {
-                ...params, id: params.id ?? "native-cron", status,
-                nextRunAt: status === "ACTIVE" ? now + request.intervalMinutes * 60_000 : null,
-              };
-              body = { item };
-            } else throw new Error(`Unexpected cron RPC: ${method}`);
-            emit({ type: "fetch-response", requestId: message.requestId, status: 200,
-              bodyJsonString: JSON.stringify(body) });
-            return;
-          }
           assert.equal(message.type, "mcp-request");
           const { method, params, id } = message.request;
           codexCalls.push({ method, hostId: message.hostId, params: clone(params) });
@@ -136,7 +140,8 @@ async function host(t, { tasks = [todo("448")], existing = true } = {}) {
     closed: false,
     async send(method, params) {
       assert.equal(method, "Runtime.evaluate");
-      return { result: { value: await vm.runInNewContext(params.expression, renderer) } };
+      const expression = params.expression.replace("import(entry.src)", "importRendererEntry(entry.src)");
+      return { result: { value: await vm.runInNewContext(expression, renderer) } };
     },
   };
   const fetch = async (url, options = {}) => {
@@ -186,8 +191,7 @@ async function host(t, { tasks = [todo("448")], existing = true } = {}) {
     console: { error: (message) => errors.push(message) }, process: { pid: 448 },
     automationPoliciesPath, taskboardBaseUrl: "http://taskboard.test/isolated",
     taskConversationAppServerTimeoutMs: 30_000, remoteAutomationTurnTimeoutMs: 30 * 60_000,
-    codexAutomationRequestSequence: 0, codexAppServerRequestSequence: 0,
-    codexAutomationMethods: new Set(["list-automations", "automation-create", "automation-update"]),
+    codexAppServerRequestSequence: 0, codexAutomationMethods,
     quotaPolicyRecords: records, quotaPolicyQueues: new Map(), quotaPolicyTimers: new Map(),
     quotaPolicyCdps: new Set(), restoredQuotaPolicyCdps: new WeakSet(),
     quotaPolicyRestorePromises: new WeakMap(), remoteAutomationTurnWaiters: new Map(),

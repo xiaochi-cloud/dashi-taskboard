@@ -95,12 +95,11 @@ const codexNotificationBindingName = "__codexTaskboardCodexNotificationV1";
 const hostCapability = randomUUID();
 const injectionSourceHashName = "__CODEX_TASKBOARD_SOURCE_HASH__";
 const injectionScriptIdentifierName = "__CODEX_TASKBOARD_SCRIPT_IDENTIFIER__";
-const codexAutomationMethods = new Set([
-  "list-automations",
-  "automation-create",
-  "automation-update",
+const codexAutomationMethods = new Map([
+  ["list-automations", "list"],
+  ["automation-create", "create"],
+  ["automation-update", "update"],
 ]);
-let codexAutomationRequestSequence = 0;
 let codexAppServerRequestSequence = 0;
 const taskConversationOperations = new Map();
 const taskConversationFailureTtlMs = 120_000;
@@ -1128,66 +1127,37 @@ async function openAttachment(request) {
 }
 
 async function requestCodexAutomationViaCdp(cdp, executionContextId, method, params) {
-  if (!codexAutomationMethods.has(method)) {
+  const serviceMethod = codexAutomationMethods.get(method);
+  if (!serviceMethod) {
     throw new Error(`Unsupported Codex automation method: ${method}`);
   }
-  const requestId = [
-    "taskboard-automation",
-    process.pid,
-    Date.now().toString(36),
-    (++codexAutomationRequestSequence).toString(36),
-  ].join("-");
   const evaluation = await cdp.send("Runtime.evaluate", {
-    expression: `(() => new Promise((resolve) => {
-      const method = ${JSON.stringify(method)};
-      const params = ${JSON.stringify(params)};
-      const requestId = ${JSON.stringify(requestId)};
-      const bridge = window.electronBridge;
-      if (!bridge || typeof bridge.sendMessageFromView !== "function") {
-        resolve({ ok: false, error: "当前 Codex 版本没有提供原生自动任务能力" });
-        return;
-      }
-      let settled = false;
-      const finish = (result) => {
-        if (settled) return;
-        settled = true;
+    // Reuse the renderer's initialized app services. Opening another AppHost
+    // connection in this window would register a second AppView.
+    expression: `(async () => {
+      let timeout;
+      try {
+        const result = await Promise.race([
+          (async () => {
+            const entry = [...document.querySelectorAll('script[type="module"][src]')].at(-1);
+            const { __webpack_require__: require } = await import(entry.src);
+            const automations = require("GaA7").appServices?.localAutomations;
+            if (!automations) throw new Error("当前 Codex 版本没有提供原生自动任务能力");
+            return automations[${JSON.stringify(serviceMethod)}](...${JSON.stringify(
+              serviceMethod === "list" ? [] : [params],
+            )});
+          })(),
+          new Promise((_, reject) => {
+            timeout = window.setTimeout(() => reject(new Error("Codex 自动任务接口没有响应")), 10_000);
+          }),
+        ]);
+        return { ok: true, result };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      } finally {
         window.clearTimeout(timeout);
-        window.removeEventListener("message", onMessage);
-        resolve(result);
-      };
-      const onMessage = (event) => {
-        const message = event.data;
-        if (
-          !message
-          || typeof message !== "object"
-          || message.type !== "fetch-response"
-          || message.requestId !== requestId
-        ) return;
-        finish({
-          ok: true,
-          responseType: message.responseType,
-          status: message.status,
-          bodyJsonString: message.bodyJsonString,
-        });
-      };
-      const timeout = window.setTimeout(
-        () => finish({ ok: false, error: "Codex 自动任务接口没有响应" }),
-        10_000,
-      );
-      window.addEventListener("message", onMessage);
-      Promise.resolve(bridge.sendMessageFromView({
-        type: "fetch",
-        requestId,
-        method: "POST",
-        url: \`vscode://codex/${method}\`,
-        body: JSON.stringify(params),
-      })).catch((error) => {
-        finish({
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-    }))()`,
+      }
+    })()`,
     ...(Number.isInteger(executionContextId) ? { contextId: executionContextId } : {}),
     awaitPromise: true,
     returnByValue: true,
@@ -1200,17 +1170,7 @@ async function requestCodexAutomationViaCdp(cdp, executionContextId, method, par
   }
   const response = evaluation.result.value;
   if (!response?.ok) throw new Error(response?.error || "Codex automation request failed");
-  if (!Number.isInteger(response.status) || response.status < 200 || response.status >= 300) {
-    throw new Error(`Codex automation request returned HTTP ${response.status}`);
-  }
-  if (typeof response.bodyJsonString !== "string" || response.bodyJsonString.length === 0) {
-    return {};
-  }
-  try {
-    return JSON.parse(response.bodyJsonString);
-  } catch {
-    throw new Error("Codex automation request returned invalid JSON");
-  }
+  return response.result;
 }
 
 async function requestCodexAppServerViaCdp(
