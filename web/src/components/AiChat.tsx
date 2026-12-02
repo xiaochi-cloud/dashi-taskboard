@@ -2152,6 +2152,27 @@ export function AiChat({
     );
   }
 
+  function openComposerSkillPicker() {
+    const editor = editorRef.current;
+    if (!editor || composerBlocked) return;
+    editor.focus();
+    const document = editor.ownerDocument;
+    const trigger = document.createTextNode("@");
+    if (editor.innerHTML === "<br>") editor.replaceChildren();
+    if (editor.textContent && !/\s$/.test(editor.textContent)) {
+      editor.append(document.createTextNode(" "));
+    }
+    editor.append(trigger);
+    const range = document.createRange();
+    range.setStart(trigger, 1);
+    range.collapse(true);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    syncComposerState();
+    updateComposerQuery(true);
+  }
+
   function removeComposerSkillToken(element: HTMLElement) {
     const editor = editorRef.current;
     const parent = element.parentNode;
@@ -3150,6 +3171,17 @@ export function AiChat({
                 onClick={() => attachmentInputRef.current?.click()}
               >
                 <PlusIcon color="currentColor" size={15} />
+              </button>
+              <button
+                className="ai-chat-attachment-button"
+                type="button"
+                aria-label={text("引用 Skill", "Reference a Skill")}
+                title={text("引用 Skill", "Reference a Skill")}
+                disabled={composerBlocked}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={openComposerSkillPicker}
+              >
+                @
               </button>
               <div className="ai-chat-menu-wrap ai-chat-permission-menu-wrap">
                 <button
