@@ -3985,6 +3985,9 @@ export function App() {
             onOpenAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecution(detailAiThread, detailTask.threadBinding)
               : undefined}
+            onPreviewAiRun={localAiChatAvailable && detailAiThread
+              ? () => openAiExecutionInPopup(detailAiThread)
+              : undefined}
             onDispatchComment={localAiChatAvailable ? dispatchTaskComment : undefined}
             onCopy={(text, message) => void copyText(text, message)}
             onError={setActionError}

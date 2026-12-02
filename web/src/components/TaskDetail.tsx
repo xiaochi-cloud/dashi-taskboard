@@ -139,6 +139,7 @@ interface TaskDetailProps {
   onOpenLegacyLocalThread: (threadId: string) => void;
   onPreviewCommentConversation?: (commentId: string) => void;
   onOpenAiRun?: () => void;
+  onPreviewAiRun?: () => void;
   onDispatchComment?: (task: Task, comment: Comment, destination: CodexRunDestination) => void;
   onCopy: (text: string, announcement: string) => void;
   onError: (message: TaskDetailError | null) => void;
@@ -425,6 +426,7 @@ export function TaskDetail({
   onOpenLegacyLocalThread,
   onPreviewCommentConversation,
   onOpenAiRun,
+  onPreviewAiRun,
   onDispatchComment,
   onCopy,
   onError,
@@ -1704,6 +1706,11 @@ export function TaskDetail({
               {onOpenAiRun && (
                 <button className="detail-open-thread-action" type="button" onClick={onOpenAiRun}>
                   {text("在 Codex 中查看", "View in Codex")}
+                </button>
+              )}
+              {onPreviewAiRun && (
+                <button className="detail-open-thread-action" type="button" onClick={onPreviewAiRun}>
+                  {text("在右下角查看", "View in Taskboard")}
                 </button>
               )}
               {currentTask.externalUrl && (
