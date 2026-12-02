@@ -14,6 +14,7 @@ import {
   useState,
   type CSSProperties,
   type Dispatch,
+  type KeyboardEvent as ReactKeyboardEvent,
   type SetStateAction,
 } from "react";
 import {
@@ -76,7 +77,7 @@ import {
   type PendingInlineAttachment,
   type PendingInlineImage,
 } from "./documentModel";
-import { LinearIcon } from "./components/LinearIcon";
+import { LinearIcon, type LinearIconName } from "./components/LinearIcon";
 import {
   DeleteIcon,
   MoreIcon,
@@ -160,7 +161,8 @@ type Theme = "light" | "dark";
 type BoardView = "readme" | "dashboard" | "issues" | "list" | "gantt";
 type DetailSourceScroll =
   | { projectId: string; view: "issues"; status: TaskStatus; scrollTop: number; scrollLeft: number }
-  | { projectId: string; view: "list"; scrollTop: number };
+  | { projectId: string; view: "list"; scrollTop: number }
+  | { projectId: string; view: "dashboard"; scrollTop: number; queueScrollTop: number };
 type GanttZoom = "day" | "week" | "month";
 type ActionError = string | readonly [string, string] | { message: string; task: Task };
 type ProjectLoadError = {
@@ -877,9 +879,12 @@ export function App() {
   const undoInFlightRef = useRef(false);
   const dragRegionRef = useRef<HTMLDivElement>(null);
   const [issueListScope, setIssueListScope] = useState<IssueListScope>("all");
+  const [collapsedIssueStatuses, setCollapsedIssueStatuses] = useState(() => new Set<TaskStatus>(["done", "canceled"]));
   const issueListRef = useRef<HTMLDivElement>(null);
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const boardColumnScrollRefs = useRef<Partial<Record<TaskStatus, HTMLDivElement | null>>>({});
+  const detailBackButtonRef = useRef<HTMLButtonElement>(null);
+  const detailReturnFocusRef = useRef<string | null>(null);
   const detailSourceProjectIdRef = useRef<string | null>(null);
   const pendingDetailSourceScrollRef = useRef<DetailSourceScroll | null>(null);
   const taskScopeProjectId = detailSourceProjectIdRef.current === ALL_PROJECTS_ID
@@ -1597,21 +1602,34 @@ export function App() {
       && candidate.projectId === task.projectId);
     if (fullTask) markTaskRead(fullTask);
     const currentIssue = readIssueIdentifier(window.location.search);
-    if (!currentIssue) detailSourceProjectIdRef.current = selectedProjectId;
+    if (!currentIssue) {
+      detailSourceProjectIdRef.current = selectedProjectId;
+      const activeElement = document.activeElement;
+      detailReturnFocusRef.current = activeElement instanceof HTMLElement ? activeElement.dataset.issueEntry ?? null : null;
+    }
     if (selectedProjectId !== task.projectId) setSelectedProjectId(task.projectId);
-    if (boardView === "list" && issueListRef.current) {
+    if (boardView === "dashboard") {
+      const dashboard = document.querySelector<HTMLElement>("#workspace-view .dashboard-view");
+      pendingDetailSourceScrollRef.current = {
+        projectId: selectedProjectId,
+        view: "dashboard",
+        scrollTop: dashboard?.scrollTop ?? 0,
+        queueScrollTop: dashboard?.querySelector(".dashboard-queue-items")?.scrollTop ?? 0,
+      };
+    } else if (boardView === "list" && issueListRef.current) {
       pendingDetailSourceScrollRef.current = {
         projectId: selectedProjectId,
         view: "list",
         scrollTop: issueListRef.current.scrollTop,
       };
     } else if (boardView === "issues" && fullTask) {
-      const scrollContainer = boardColumnScrollRefs.current[fullTask.status];
+      const status = displayedIssueStatus(boardHierarchy.issues, fullTask);
+      const scrollContainer = boardColumnScrollRefs.current[status];
       if (scrollContainer) {
         pendingDetailSourceScrollRef.current = {
           projectId: selectedProjectId,
           view: "issues",
-          status: fullTask.status,
+          status,
           scrollTop: scrollContainer.scrollTop,
           scrollLeft: boardScrollRef.current?.scrollLeft ?? 0,
         };
@@ -1666,22 +1684,33 @@ export function App() {
   }
 
   useLayoutEffect(() => {
-    if (detailTaskIdentifier) return;
+    if (detailTaskIdentifier) {
+      if (detailReturnFocusRef.current) detailBackButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
     const pendingScroll = pendingDetailSourceScrollRef.current;
-    if (!pendingScroll) return;
-    if (pendingScroll.view !== boardView || pendingScroll.projectId !== selectedProjectId) {
-      pendingDetailSourceScrollRef.current = null;
-      return;
-    }
     pendingDetailSourceScrollRef.current = null;
-    if (pendingScroll.view === "list") {
-      if (issueListRef.current) issueListRef.current.scrollTop = pendingScroll.scrollTop;
-      return;
+    if (pendingScroll?.view === boardView && pendingScroll.projectId === selectedProjectId) {
+      if (pendingScroll.view === "issues") {
+        const columnScrollContainer = boardColumnScrollRefs.current[pendingScroll.status];
+        if (columnScrollContainer) columnScrollContainer.scrollTop = pendingScroll.scrollTop;
+        if (boardScrollRef.current) boardScrollRef.current.scrollLeft = pendingScroll.scrollLeft;
+      } else if (pendingScroll.view === "list") {
+        if (issueListRef.current) issueListRef.current.scrollTop = pendingScroll.scrollTop;
+      } else {
+        const dashboard = document.querySelector<HTMLElement>("#workspace-view .dashboard-view");
+        if (dashboard) dashboard.scrollTop = pendingScroll.scrollTop;
+        const queue = dashboard?.querySelector(".dashboard-queue-items");
+        if (queue) queue.scrollTop = pendingScroll.queueScrollTop;
+      }
     }
-    const columnScrollContainer = boardColumnScrollRefs.current[pendingScroll.status];
-    if (columnScrollContainer) columnScrollContainer.scrollTop = pendingScroll.scrollTop;
-    if (boardScrollRef.current) boardScrollRef.current.scrollLeft = pendingScroll.scrollLeft;
-  }, [boardView, detailTaskIdentifier, selectedProjectId]);
+    const returnFocus = detailReturnFocusRef.current;
+    detailReturnFocusRef.current = null;
+    if (returnFocus) {
+      const entry = document.querySelector<HTMLElement>(`#workspace-view [data-issue-entry="${CSS.escape(returnFocus)}"]`);
+      (entry ?? document.getElementById(`workspace-tab-${boardView}`))?.focus();
+    }
+  }, [boardView, detailTaskId, detailTaskIdentifier, selectedProjectId]);
 
   useEffect(() => {
     function syncRouteFromLocation() {
@@ -2275,9 +2304,9 @@ export function App() {
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
-      if (taskPlanTarget) return;
+      if (event.defaultPrevented || event.isComposing || taskPlanTarget) return;
       const target = event.target as HTMLElement | null;
-      const isTyping = target?.matches("input, textarea, select, [contenteditable='true']");
+      const isTyping = target?.matches("input, textarea, select") || target?.isContentEditable;
       if (
         event.key.toLowerCase() === "z"
         && (event.metaKey || event.ctrlKey)
@@ -2289,7 +2318,7 @@ export function App() {
         void performUndo();
         return;
       }
-      if (event.defaultPrevented || isTyping || contextMenu || projectMenuOpen || editor) return;
+      if (isTyping || contextMenu || projectMenuOpen || editor) return;
       if (
         event.key.toLowerCase() === "c"
         && !event.metaKey
@@ -2302,9 +2331,9 @@ export function App() {
       }
       if (
         event.key === "/"
-        && !detailTaskId
+        && !detailTaskIdentifier
         && selectedProjectId
-        && (boardView === "issues" || boardView === "list" || boardView === "gantt")
+        && !event.ctrlKey && !event.metaKey && !event.altKey
       ) {
         event.preventDefault();
         document.getElementById("task-search")?.focus();
@@ -2316,7 +2345,7 @@ export function App() {
 
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [boardView, canCreateIssue, contextMenu, detailTaskId, detailTaskIdentifier, editor, openBoardTaskEditor, projectMenuOpen, selectedProjectId, taskPlanTarget]);
+  }, [canCreateIssue, contextMenu, detailTaskIdentifier, editor, openBoardTaskEditor, projectMenuOpen, selectedProjectId, taskPlanTarget]);
 
   const taskComparator = useMemo(() => {
     if (taskSort === "name") {
@@ -2508,6 +2537,55 @@ export function App() {
     if (selectedProjectId) {
       taskboardStorage.setItem(`${PROJECT_VIEW_KEY_PREFIX}${selectedProjectId}`, view);
     }
+  }
+
+  const boardViews: { value: BoardView; label: string; icon: LinearIconName }[] = [
+    { value: "dashboard", label: text("仪表盘", "Dashboard"), icon: "dashboard" },
+    { value: "issues", label: text("议题看板", "Issue board"), icon: "board" },
+    { value: "list", label: text("列表视图", "List"), icon: "list" },
+    { value: "gantt", label: text("甘特图", "Gantt"), icon: "timeline" },
+  ];
+  if (!isAllProjects) boardViews.push({ value: "readme", label: text("项目文档", "Project Docs"), icon: "file" });
+
+  function handleViewNavigation(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const index = boardViews.findIndex(({ value }) => value === boardView);
+    let destination: number;
+    switch (event.key) {
+      case "ArrowLeft": destination = (index + boardViews.length - 1) % boardViews.length; break;
+      case "ArrowRight": destination = (index + 1) % boardViews.length; break;
+      case "Home": destination = 0; break;
+      case "End": destination = boardViews.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    const { value } = boardViews[destination];
+    selectBoardView(value);
+    document.getElementById(`workspace-tab-${value}`)?.focus();
+  }
+
+  const visibleSearch = showsIssueFilters ? search : "";
+
+  function handleIssueSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape" && visibleSearch) {
+      event.preventDefault();
+      setSearch("");
+    }
+    if (event.key === "ArrowDown") {
+      const entry = document.querySelector<HTMLElement>("#workspace-view [data-issue-entry]");
+      if (!entry) return;
+      event.preventDefault();
+      entry.focus();
+    }
+  }
+
+  function toggleIssueListStatus(status: TaskStatus) {
+    setCollapsedIssueStatuses((current) => {
+      const next = new Set(current);
+      if (next.has(status)) next.delete(status);
+      else next.add(status);
+      return next;
+    });
   }
 
   function updateProjectBoardDisplaySettings(value: BoardDisplaySettings) {
@@ -3705,6 +3783,7 @@ export function App() {
               {detailTask && (
                 <button
                   className="detail-back-button"
+                  ref={detailBackButtonRef}
                   type="button"
                   aria-label={detailBackLabel}
                   title={`${detailBackLabel} (Esc)`}
@@ -3923,8 +4002,11 @@ export function App() {
                 className="issue-run-trigger plan-task-trigger no-drag"
                 type="button"
                 onClick={() => setTaskPlanTarget({ goal: planGoal })}
+                aria-label={planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
+                title={planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
               >
-                {planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
+                <LinearIcon name="sparkle" />
+                <span>{planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}</span>
               </button>
             )}
             {canCreateIssue && (
@@ -3943,80 +4025,54 @@ export function App() {
         </header>
 
         {selectedProjectId && !detailTask && <div className="board-toolbar">
-          <nav className="view-tabs" aria-label={text("看板视图", "Board views")}>
-            <button
-              className={`view-tab${boardView === "dashboard" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "dashboard"}
-              onClick={() => selectBoardView("dashboard")}
-            >
-              {text("仪表盘", "Dashboard")}
-            </button>
-            <button
-              className={`view-tab${boardView === "issues" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "issues"}
-              onClick={() => selectBoardView("issues")}
-            >
-              {text("议题看板", "Issue board")}
-            </button>
-            <button
-              className={`view-tab${boardView === "list" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "list"}
-              onClick={() => selectBoardView("list")}
-            >
-              {text("列表视图", "List")}
-            </button>
-            <button
-              className={`view-tab${boardView === "gantt" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "gantt"}
-              onClick={() => selectBoardView("gantt")}
-            >
-              {text("甘特图", "Gantt")}
-            </button>
-            {!isAllProjects && (
+          <div className="view-tabs" role="tablist" aria-label={text("看板视图", "Board views")} onKeyDown={handleViewNavigation}>
+            {boardViews.map(({ value, label, icon }) => (
               <button
-                className={`view-tab${boardView === "readme" ? " active" : ""}`}
+                key={value}
+                id={`workspace-tab-${value}`}
+                className="view-tab"
                 type="button"
-                aria-pressed={boardView === "readme"}
-                onClick={() => selectBoardView("readme")}
+                role="tab"
+                aria-selected={boardView === value}
+                aria-controls="workspace-view"
+                tabIndex={boardView === value ? 0 : -1}
+                onClick={() => selectBoardView(value)}
               >
-                {text("项目文档", "Project Docs")}
+                <LinearIcon name={icon} />
+                <span>{label}</span>
               </button>
-            )}
-          </nav>
-          {(boardView === "issues" || boardView === "list" || boardView === "gantt") && <div className="toolbar-tools">
-            <RootIssueFilter
-              roots={rootIssues}
-              selected={rootIssue}
-              onChange={(task) => {
-                setRootIssueId(task?.id ?? null);
-              }}
-            />
-            <div className={`search-field${search ? " has-value" : ""}`} title={rootIssue
+            ))}
+          </div>
+          <div className="toolbar-tools">
+            <div className={`search-field${visibleSearch ? " has-value" : ""}`} title={rootIssue
               ? text("在根议题下搜索 (/)", "Search within root issue (/)")
               : text("搜索议题 (/)", "Search issues (/)")}>
               <TaskboardIcon className="search-icon" name="search" />
               <input
                 id="task-search"
                 type="search"
+                aria-keyshortcuts="/"
                 aria-label={rootIssue
                   ? text("在根议题下搜索", "Search within root issue")
                   : text("搜索议题", "Search issues")}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                value={visibleSearch}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setSearch(value);
+                  if (value.trim() && !showsIssueFilters) selectBoardView("list");
+                }}
+                onKeyDown={handleIssueSearchKeyDown}
                 placeholder={rootIssue
                   ? text("在此议题下搜索…", "Search within issue…")
                   : text("搜索议题…", "Search issues…")}
               />
-              {!search && <kbd>/</kbd>}
-              {search && (
+              {!visibleSearch && <kbd aria-hidden="true">/</kbd>}
+              {visibleSearch && (
                 <button
                   className="search-clear"
                   type="button"
                   aria-label={text("清除搜索", "Clear search")}
+                  title={text("清除搜索 (Esc)", "Clear search (Esc)")}
                   onClick={() => {
                     setSearch("");
                     document.getElementById("task-search")?.focus();
@@ -4026,6 +4082,11 @@ export function App() {
                 </button>
               )}
             </div>
+            {showsIssueFilters && <RootIssueFilter
+              roots={rootIssues}
+              selected={rootIssue}
+              onChange={(task) => setRootIssueId(task?.id ?? null)}
+            />}
             {boardView === "gantt" && (
               <div className="gantt-toolbar-controls">
                 <label className="gantt-hide-completed">
@@ -4053,7 +4114,7 @@ export function App() {
                 </div>
               </div>
             )}
-            <TaskFilterMenu
+            {showsIssueFilters && <TaskFilterMenu
               tasks={filterMenuTasks}
               search={search}
               labels={availableLabels}
@@ -4061,7 +4122,7 @@ export function App() {
               onChange={setFilters}
               sort={taskSort}
               onSortChange={setTaskSort}
-            />
+            />}
             {boardView === "issues" && (isAllProjects || selectedProject) && (
               <BoardCardDisplayMenu
                 settings={boardDisplaySettings}
@@ -4084,7 +4145,7 @@ export function App() {
                 <TaskboardIcon name="panel" />
               </button>
             )}
-          </div>}
+          </div>
         </div>}
 
         {(loadError || actionErrorText) && (
@@ -4114,6 +4175,12 @@ export function App() {
           </div>
         )}
 
+        <div
+          className="workspace-view"
+          id="workspace-view"
+          role={selectedProjectId && !detailTask ? "tabpanel" : undefined}
+          aria-labelledby={selectedProjectId && !detailTask ? `workspace-tab-${boardView}` : undefined}
+        >
         {detailTask && selectedProject ? (
           <TaskDetail
             key={detailTask.id}
@@ -4258,6 +4325,8 @@ export function App() {
             hasActiveFilters={hasActiveTaskFilters}
             scope={issueListScope}
             onScopeChange={setIssueListScope}
+            collapsedStatuses={collapsedIssueStatuses}
+            onToggleStatus={toggleIssueListStatus}
             onClearFilters={clearTaskSearch}
             canClearFilters={hasSearchTerms}
             canClaim={canClaimTask}
@@ -4458,6 +4527,7 @@ export function App() {
           </div>
           </>
         )}
+        </div>
       </main>
 
       {projectContextMenu && (

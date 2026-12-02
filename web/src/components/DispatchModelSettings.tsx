@@ -3,6 +3,7 @@ import { getAiChatCatalog } from "../api";
 import { useTaskboardI18n } from "../i18n";
 import { DISPATCH_MODEL_STORAGE_KEY, taskboardStorage } from "../storage";
 import type { AiChatModel } from "../types";
+import { LinearIcon } from "./LinearIcon";
 
 const EFFORT_LABELS: Record<string, [string, string]> = {
   none: ["关闭", "Off"],
@@ -65,14 +66,17 @@ export function DispatchModelSettings() {
   return (
     <div className="dispatch-model-settings no-drag">
       <button
-        className="issue-run-trigger"
+        className="issue-run-trigger dispatch-model-trigger"
         type="button"
         popoverTarget="dispatch-model-settings"
+        aria-label={modelName ? text(`提交模型 · ${modelName}`, `Submission model · ${modelName}`) : text("提交模型", "Submission model")}
         title={modelName
           ? `${modelName} · ${effortValue}`
           : text("跟随 Codex 默认", "Use Codex default")}
       >
-        {text("提交模型", "Submission model")}{modelName && ` · ${modelName}`}
+        <LinearIcon name="terminal" />
+        <span>{modelName || text("提交模型", "Submission model")}</span>
+        <LinearIcon name="chevronDown" />
       </button>
       <div className="dispatch-model-panel" id="dispatch-model-settings" popover="auto">
         <label htmlFor="dispatch-model">{text("提交模型", "Submission model")}</label>
