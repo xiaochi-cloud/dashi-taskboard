@@ -4686,6 +4686,7 @@ export function App() {
           projects={projects.filter((project) => project.source !== "jira")
             .map((project) => ({ id: project.id, name: projectNames[project.id] ?? project.name }))}
           initialProjectId={selectedProject?.id ?? GLOBAL_PROJECT_ID}
+          temporaryProjectId={GLOBAL_PROJECT_ID}
           onClose={() => setTaskPlanTarget(null)}
           onCreated={({ goal, tasks: createdTasks, firstTask }) => {
             const byId = new Map([goal, ...createdTasks].map((task) => [task.id, task]));

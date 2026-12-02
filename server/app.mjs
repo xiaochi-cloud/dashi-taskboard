@@ -2251,6 +2251,12 @@ export function createTaskboardServer(options = {}) {
         if (start && (!first || plan.questions.length > 0)) {
           throw new ApiError(409, "PLAN_NOT_READY", "Resolve the open questions and include a Codex task without dependencies");
         }
+        if (start) {
+          if (projectId === DEFAULT_PROJECT_ID) {
+            throw new ApiError(409, "PLAN_WORKSPACE_REQUIRED", "Select a project with an execution workspace");
+          }
+          await resolveAiChatContext(projectId);
+        }
         const actor = actorFromRequest(request);
         const { goal: description, task: taskDescription } = taskPlanDescriptions(plan, notes, body.language, projectDocsVersion);
         const taskInput = (title, description, status, executor = "user") => {

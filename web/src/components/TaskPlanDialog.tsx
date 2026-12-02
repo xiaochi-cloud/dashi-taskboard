@@ -8,11 +8,12 @@ interface TaskPlanDialogProps {
   goal: Task | null;
   projects: { id: string; name: string }[];
   initialProjectId: string;
+  temporaryProjectId: string;
   onClose: () => void;
   onCreated: (result: CreatedTaskPlan) => void;
 }
 
-export function TaskPlanDialog({ goal, projects, initialProjectId, onClose, onCreated }: TaskPlanDialogProps) {
+export function TaskPlanDialog({ goal, projects, initialProjectId, temporaryProjectId, onClose, onCreated }: TaskPlanDialogProps) {
   const { text, language } = useTaskboardI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -27,7 +28,7 @@ export function TaskPlanDialog({ goal, projects, initialProjectId, onClose, onCr
   const plan = draft?.plan;
   const hasPlan = Boolean(plan);
   const firstReady = plan?.tasks.find((task) => task.executor === "codex" && task.dependsOn.length === 0);
-  const canStart = Boolean(firstReady && plan?.questions.length === 0);
+  const canStart = Boolean(firstReady && plan?.questions.length === 0 && projectId !== temporaryProjectId);
 
   useEffect(() => {
     const modal = dialog.current;
@@ -82,7 +83,11 @@ export function TaskPlanDialog({ goal, projects, initialProjectId, onClose, onCr
         language,
       }));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : text("任务计划保存失败。", "Could not save the task plan."));
+      const needsWorkspace = cause instanceof ApiError
+        && ["PLAN_WORKSPACE_REQUIRED", "PROJECT_WORKSPACE_UNAVAILABLE"].includes(cause.code);
+      setError(needsWorkspace
+        ? text("当前项目缺少可用工作区。可以仅创建任务，或关联工作区后再派发。", "This project needs an execution workspace. Create tasks now or link a workspace before dispatching.")
+        : cause instanceof Error ? cause.message : text("任务计划保存失败。", "Could not save the task plan."));
     } finally {
       setPending(null);
     }
@@ -198,7 +203,8 @@ export function TaskPlanDialog({ goal, projects, initialProjectId, onClose, onCr
           : plan && canStart ? text(
             `首项执行：${firstReady?.title}。其余 Codex 任务进入待认领。`,
             `Starts with ${firstReady?.title}. Other Codex tasks move to Todo.`,
-          ) : plan ? text("处理待确认问题，并保留一项可独立开始的 Codex 任务，即可派发。", "Resolve open questions and include a Codex task that can start independently.")
+          ) : plan && projectId === temporaryProjectId ? text("临时任务可以保存。选择有工作区的项目即可派发。", "You can save temporary tasks. Choose a project with a workspace to dispatch.")
+            : plan ? text("处理待确认问题，并保留一项可独立开始的 Codex 任务，即可派发。", "Resolve open questions and include a Codex task that can start independently.")
             : text("生成后可以先查看和修改计划。", "Review and revise the plan before creating issues.")}</p>
         <div className="dialog-actions">
           {plan ? <>
