@@ -1423,6 +1423,7 @@
           instruction,
           title: `${title}（${identifier}）`,
           model: payload.model,
+          reasoningEffort: payload.reasoningEffort,
         }, 60_000);
         postToFrame({ type: "taskboard:thread-prepared", payload: { taskId } });
         await openThread({
