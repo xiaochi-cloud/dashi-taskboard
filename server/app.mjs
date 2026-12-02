@@ -46,6 +46,7 @@ import { createJiraConfigStore } from "./jira-config.mjs";
 import { createJiraIntegration } from "./jira-integration.mjs";
 import { ProjectSummaryService } from "./project-summary.mjs";
 import { generateIssueDraft } from "./issue-draft.mjs";
+import { generateTaskPlan, parseTaskPlan, taskPlanDescriptions } from "./task-plan.mjs";
 import { issueTaskctlCommand } from "./issue-taskctl.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -2199,6 +2200,84 @@ export function createTaskboardServer(options = {}) {
           env: codexProcessEnvironment,
         });
         return sendJson(response, 200, { draft });
+      }
+
+      if (pathname === "/api/local/ai/task-plan" || pathname === "/api/local/ai/task-plan/create") {
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        assertNoQuery(url.searchParams, "Task plan");
+        if ((await cloudConfig.read()).remoteUrl) {
+          throw new ApiError(409, "LOCAL_PROJECT_REQUIRED", "AI task planning requires a local Taskboard project");
+        }
+        const body = await readJson(request);
+        assertPlainObject(body);
+        const projectId = validateProjectId(body.projectId);
+        const project = database.getProject(projectId);
+        if (!project || projectId === JIRA_PROJECT_ID) {
+          throw new ApiError(404, "PROJECT_NOT_FOUND", "Select a local Taskboard project");
+        }
+        const goalId = body.goalId === undefined ? null : stringField(body.goalId, "goalId", { required: true, maxLength: 128 });
+        const goal = goalId ? database.getTask(goalId) : null;
+        if (goalId && (!goal || goal.projectId !== projectId || goal.archivedAt || ["done", "canceled"].includes(goal.status))) {
+          throw new ApiError(409, "PLAN_GOAL_CHANGED", "The goal is no longer active in this project");
+        }
+        const notes = stringField(body.notes ?? "", "notes", { maxLength: 20_000 });
+        if (pathname === "/api/local/ai/task-plan") {
+          if (!goal && !notes.trim()) throw new ApiError(400, "PLAN_CONTEXT_REQUIRED", "Describe the goal first");
+          const readme = body.includeProjectDocs === true ? database.getProjectReadme(projectId) : null;
+          const instruction = stringField(body.instruction ?? "", "instruction", { maxLength: 4000 });
+          const plan = await generateTaskPlan({
+            notes,
+            projectName: project.name,
+            projectDocument: readme?.content.slice(0, 20_000),
+            goal: goal ? {
+              title: goal.title,
+              description: goal.description.slice(0, 20_000),
+              subIssues: goal.relations.subIssues.map(({ identifier, title, status }) => ({ identifier, title, status })),
+              recentComments: database.listComments(goal.id).slice(-8).map(({ body }) => body.slice(0, 2000)),
+            } : undefined,
+            previousPlan: body.plan === undefined ? undefined : parseTaskPlan(body.plan),
+            instruction,
+          }, { executable: resolved.codexExecutable, workspacePath: PROJECT_ROOT, env: codexProcessEnvironment });
+          return sendJson(response, 200, { plan, goalVersion: goal?.version ?? null, projectDocsVersion: readme?.version ?? null });
+        }
+
+        const projectDocsVersion = body.projectDocsVersion;
+        if (projectDocsVersion != null && database.getProjectReadme(projectId).version !== projectDocsVersion) {
+          throw new ApiError(409, "PLAN_CONTEXT_CHANGED", "Project documentation changed. Regenerate the plan before creating tasks.");
+        }
+        const plan = parseTaskPlan(body.plan);
+        const start = body.start === true;
+        const first = start ? plan.tasks.find((task) => task.executor === "codex" && task.dependsOn.length === 0) : null;
+        if (start && (!first || plan.questions.length > 0)) {
+          throw new ApiError(409, "PLAN_NOT_READY", "Resolve the open questions and include a Codex task without dependencies");
+        }
+        const actor = actorFromRequest(request);
+        const { goal: description, task: taskDescription } = taskPlanDescriptions(plan, notes, body.language, projectDocsVersion);
+        const taskInput = (title, description, status, executor = "user") => {
+          const parsed = parseTaskCreate({ projectId, title, description, status }, parseDevelopmentContext);
+          return { ...parsed, actor, assignee: resolveAssignee(executor === "codex" ? "codex-agent" : "current-user", actor) };
+        };
+        const result = database.createTaskPlan({
+          projectId,
+          goal: taskInput(plan.title, description, start ? "in_progress" : "backlog"),
+          existingGoal: goal ? { id: goal.id, version: parseVersionMutation({ version: body.goalVersion }).version } : null,
+          goalComment: goal ? description : null,
+          tasks: plan.tasks.map((task) => ({
+            key: task.key,
+            dependsOn: task.dependsOn,
+            input: taskInput(task.title, taskDescription(task), task.key === first?.key ? "in_progress"
+              : start && task.executor === "codex" ? "todo" : "backlog", task.executor),
+          })),
+          actor,
+        });
+        if (!goal) events.emit("task.created", { task: result.goal });
+        for (const task of result.tasks) events.emit("task.created", { task });
+        if (result.comment) events.emit("comment.created", { taskId: result.goal.id, comment: result.comment });
+        return sendJson(response, 201, {
+          goal: result.goal,
+          tasks: result.tasks,
+          firstTask: result.tasks.find((task) => task.status === "in_progress") ?? null,
+        });
       }
 
       if (pathname === "/api/local/ai/threads") {

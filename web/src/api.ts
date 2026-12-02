@@ -16,6 +16,7 @@ import type {
   ComposerTurnInput,
   CodexProjectIdentity,
   CodexThreadBinding,
+  CreatedTaskPlan,
   DevelopmentScan,
   HostContext,
   IssueRelationOrigin,
@@ -29,6 +30,8 @@ import type {
   TaskChangeActivity,
   TaskboardMetadata,
   TaskDraft,
+  TaskPlan,
+  TaskPlanDraft,
   TaskStatus,
 } from "./types";
 
@@ -222,6 +225,30 @@ export async function requestIssueDraft(notes: string) {
     { method: "POST", body: JSON.stringify({ notes }) },
   );
   return draft;
+}
+
+export function requestTaskPlan(input: {
+  projectId: string;
+  goalId?: string;
+  notes: string;
+  includeProjectDocs: boolean;
+  plan?: TaskPlan;
+  instruction?: string;
+}, signal?: AbortSignal): Promise<TaskPlanDraft> {
+  return request("/api/local/ai/task-plan", { method: "POST", body: JSON.stringify(input), signal });
+}
+
+export function createTaskPlan(input: {
+  projectId: string;
+  goalId?: string;
+  goalVersion: number | null;
+  projectDocsVersion: number | null;
+  notes: string;
+  plan: TaskPlan;
+  start: boolean;
+  language: string;
+}): Promise<CreatedTaskPlan> {
+  return request("/api/local/ai/task-plan/create", { method: "POST", body: JSON.stringify(input) });
 }
 
 export async function getTaskboardRevision(

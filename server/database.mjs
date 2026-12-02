@@ -1805,104 +1805,140 @@ export class TaskboardDatabase {
     };
   }
 
-  createTask(input) {
+  #writeIssueRecords(write) {
     this.database.exec("BEGIN IMMEDIATE");
     try {
-      const project = this.database.prepare(`
-        SELECT
-          projects.id,
-          projects.name,
-          projects.labels,
-          projects.next_task_number,
-          (
-            SELECT tasks.identifier
-            FROM tasks
-            WHERE tasks.project_id = projects.id
-            ORDER BY tasks.created_at, tasks.id
-            LIMIT 1
-          ) AS first_identifier
-        FROM projects
-        WHERE projects.id = ?
-      `).get(input.projectId);
-      if (!project) {
-        throw new ApiError(404, "PROJECT_NOT_FOUND", `Project '${input.projectId}' does not exist`);
-      }
-
-      const prefix = projectPrefix(project);
-      const maximum = this.database.prepare(`
-        SELECT MAX(CAST(substr(identifier, ?) AS INTEGER)) AS number
-        FROM tasks
-        WHERE identifier GLOB ?
-      `).get(prefix.length + 2, `${prefix}-[0-9]*`).number;
-      const number = Math.max(project.next_task_number, maximum === null ? 1 : maximum + 1);
-      const identifier = `${prefix}-${number}`;
-      const id = randomUUID();
-      const timestamp = now();
-      let sortOrder = input.sortOrder;
-      if (sortOrder === undefined) {
-        const row = this.database.prepare(`
-          SELECT MIN(sort_order) AS minimum
-          FROM tasks
-          WHERE project_id = ? AND status = ? AND archived_at IS NULL
-        `).get(input.projectId, input.status);
-        sortOrder = row.minimum === null ? 1000 : row.minimum - 1000;
-      }
-
-      this.database.prepare(`
-        UPDATE projects SET next_task_number = ?, labels = ?, updated_at = ? WHERE id = ?
-      `).run(
-        number + 1,
-        JSON.stringify([...new Set([...JSON.parse(project.labels), ...input.labels])]),
-        timestamp,
-        input.projectId,
-      );
-      this.database.prepare(`
-        INSERT INTO tasks (
-          id, identifier, project_id, title, description, status, priority, labels,
-          sort_order, thread_id, thread_codex_project_id, thread_codex_project_kind,
-          thread_codex_host_id, thread_workspace_path,
-          creator_type, creator_id, creator_name, creator_avatar_url,
-          assignee_type, assignee_id, assignee_name, assignee_avatar_url,
-          git_branch, worktree_path, worktree_branch,
-          start_date, due_date, recurrence_interval, recurrence_unit,
-          archived_at, version, created_at, updated_at, agent_session
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)
-      `).run(
-        id,
-        identifier,
-        input.projectId,
-        input.title,
-        input.description,
-        input.status,
-        input.priority,
-        JSON.stringify(input.labels),
-        sortOrder,
-        ...(storedThreadBinding(input.threadBinding, input.threadId) ?? [null, null, null, null, null]),
-        input.actor.type,
-        input.actor.id,
-        input.actor.name,
-        input.actor.avatarUrl,
-        input.assignee.type,
-        input.assignee.id,
-        input.assignee.name,
-        input.assignee.avatarUrl,
-        input.developmentContext?.type === "branch" ? input.developmentContext.branch : null,
-        input.developmentContext?.type === "worktree" ? input.developmentContext.path : null,
-        input.developmentContext?.type === "worktree" ? input.developmentContext.branch : null,
-        input.startDate,
-        input.dueDate,
-        input.recurrence?.interval ?? null,
-        input.recurrence?.unit ?? null,
-        timestamp,
-        timestamp,
-        input.agentSession ? JSON.stringify(input.agentSession) : null,
-      );
+      const result = write();
       this.database.exec("COMMIT");
-      return this.getTask(id);
+      return result;
     } catch (error) {
       this.database.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  createTaskPlan({ projectId, goal, existingGoal, goalComment, tasks, actor }) {
+    return this.#writeIssueRecords(() => {
+      const parent = existingGoal ? this.#requireTask(existingGoal.id) : this.#insertTask(goal);
+      if (existingGoal) {
+        this.#requireVersion(parent, existingGoal.version);
+        if (parent.projectId !== projectId || parent.archivedAt || ["done", "canceled"].includes(parent.status)) {
+          throw new ApiError(409, "PLAN_GOAL_CHANGED", "The goal is no longer active in this project");
+        }
+      }
+      const members = new Map(tasks.map(({ key, input }) => [key, this.#insertTask(input)]));
+      for (const { key, dependsOn } of tasks) {
+        let task = members.get(key);
+        task = this.#insertTaskRelation(task.id, task.version, "parent", parent.id, undefined, undefined, actor).task;
+        for (const dependency of dependsOn) {
+          const predecessor = members.get(dependency);
+          task = this.#insertTaskRelation(task.id, task.version, "blocked_by", predecessor.id, undefined, undefined, actor).task;
+        }
+      }
+      const comment = goalComment ? this.#insertComment(parent.id, { body: goalComment, actor }) : null;
+      return {
+        goal: this.getTask(parent.id),
+        tasks: [...members.values()].map((task) => this.getTask(task.id)),
+        comment,
+      };
+    });
+  }
+
+  createTask(input) {
+    return this.#writeIssueRecords(() => this.#insertTask(input));
+  }
+
+  #insertTask(input) {
+    const project = this.database.prepare(`
+      SELECT
+        projects.id,
+        projects.name,
+        projects.labels,
+        projects.next_task_number,
+        (
+          SELECT tasks.identifier
+          FROM tasks
+          WHERE tasks.project_id = projects.id
+          ORDER BY tasks.created_at, tasks.id
+          LIMIT 1
+        ) AS first_identifier
+      FROM projects
+      WHERE projects.id = ?
+    `).get(input.projectId);
+    if (!project) {
+      throw new ApiError(404, "PROJECT_NOT_FOUND", `Project '${input.projectId}' does not exist`);
+    }
+
+    const prefix = projectPrefix(project);
+    const maximum = this.database.prepare(`
+      SELECT MAX(CAST(substr(identifier, ?) AS INTEGER)) AS number
+      FROM tasks
+      WHERE identifier GLOB ?
+    `).get(prefix.length + 2, `${prefix}-[0-9]*`).number;
+    const number = Math.max(project.next_task_number, maximum === null ? 1 : maximum + 1);
+    const identifier = `${prefix}-${number}`;
+    const id = randomUUID();
+    const timestamp = now();
+    let sortOrder = input.sortOrder;
+    if (sortOrder === undefined) {
+      const row = this.database.prepare(`
+        SELECT MIN(sort_order) AS minimum
+        FROM tasks
+        WHERE project_id = ? AND status = ? AND archived_at IS NULL
+      `).get(input.projectId, input.status);
+      sortOrder = row.minimum === null ? 1000 : row.minimum - 1000;
+    }
+
+    this.database.prepare(`
+      UPDATE projects SET next_task_number = ?, labels = ?, updated_at = ? WHERE id = ?
+    `).run(
+      number + 1,
+      JSON.stringify([...new Set([...JSON.parse(project.labels), ...input.labels])]),
+      timestamp,
+      input.projectId,
+    );
+    this.database.prepare(`
+      INSERT INTO tasks (
+        id, identifier, project_id, title, description, status, priority, labels,
+        sort_order, thread_id, thread_codex_project_id, thread_codex_project_kind,
+        thread_codex_host_id, thread_workspace_path,
+        creator_type, creator_id, creator_name, creator_avatar_url,
+        assignee_type, assignee_id, assignee_name, assignee_avatar_url,
+        git_branch, worktree_path, worktree_branch,
+        start_date, due_date, recurrence_interval, recurrence_unit,
+        archived_at, version, created_at, updated_at, agent_session
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)
+    `).run(
+      id,
+      identifier,
+      input.projectId,
+      input.title,
+      input.description,
+      input.status,
+      input.priority,
+      JSON.stringify(input.labels),
+      sortOrder,
+      ...(storedThreadBinding(input.threadBinding, input.threadId) ?? [null, null, null, null, null]),
+      input.actor.type,
+      input.actor.id,
+      input.actor.name,
+      input.actor.avatarUrl,
+      input.assignee.type,
+      input.assignee.id,
+      input.assignee.name,
+      input.assignee.avatarUrl,
+      input.developmentContext?.type === "branch" ? input.developmentContext.branch : null,
+      input.developmentContext?.type === "worktree" ? input.developmentContext.path : null,
+      input.developmentContext?.type === "worktree" ? input.developmentContext.branch : null,
+      input.startDate,
+      input.dueDate,
+      input.recurrence?.interval ?? null,
+      input.recurrence?.unit ?? null,
+      timestamp,
+      timestamp,
+      input.agentSession ? JSON.stringify(input.agentSession) : null,
+    );
+    return this.getTask(id);
   }
 
   updateTask(id, version, changes, threadId, threadBinding, actor, agentSession) {
@@ -2201,69 +2237,66 @@ export class TaskboardDatabase {
   }
 
   addTaskRelation(id, version, type, relatedId, threadId, threadBinding, actor, origin = "manual", agentSession) {
-    this.database.exec("BEGIN IMMEDIATE");
-    try {
-      const task = this.#requireTask(id);
-      const relatedTask = this.#requireTask(relatedId);
-      this.#requireVersion(task, version);
-      this.#validateRelationTasks(task, relatedTask);
+    return this.#writeIssueRecords(() => this.#insertTaskRelation(id, version, type, relatedId, threadId, threadBinding, actor, origin, agentSession));
+  }
 
-      const { relationType, sourceTaskId, targetTaskId } = this.#relationEndpoints(
-        type,
-        task.id,
-        relatedTask.id,
-      );
-      if (relationType === "parent") {
-        this.#assertNoParentCycle(task.id, relatedTask.id);
-        const existing = this.database.prepare(`
-          SELECT source_task_id
-          FROM task_relations
-          WHERE relation_type = 'parent' AND target_task_id = ?
-        `).get(task.id);
-        if (existing?.source_task_id === relatedTask.id) {
-          throw new ApiError(409, "RELATION_EXISTS", "This parent relation already exists");
-        }
-        if (existing) {
-          this.database.prepare(`
-            DELETE FROM task_relations
-            WHERE relation_type = 'parent' AND target_task_id = ?
-          `).run(task.id);
-        }
-      } else {
-        const existing = this.database.prepare(`
-          SELECT 1
-          FROM task_relations
-          WHERE relation_type = ? AND source_task_id = ? AND target_task_id = ?
-        `).get(relationType, sourceTaskId, targetTaskId);
-        if (existing) {
-          throw new ApiError(409, "RELATION_EXISTS", "This issue relation already exists");
-        }
+  #insertTaskRelation(id, version, type, relatedId, threadId, threadBinding, actor, origin = "manual", agentSession) {
+    const task = this.#requireTask(id);
+    const relatedTask = this.#requireTask(relatedId);
+    this.#requireVersion(task, version);
+    this.#validateRelationTasks(task, relatedTask);
+
+    const { relationType, sourceTaskId, targetTaskId } = this.#relationEndpoints(
+      type,
+      task.id,
+      relatedTask.id,
+    );
+    if (relationType === "parent") {
+      this.#assertNoParentCycle(task.id, relatedTask.id);
+      const existing = this.database.prepare(`
+        SELECT source_task_id
+        FROM task_relations
+        WHERE relation_type = 'parent' AND target_task_id = ?
+      `).get(task.id);
+      if (existing?.source_task_id === relatedTask.id) {
+        throw new ApiError(409, "RELATION_EXISTS", "This parent relation already exists");
       }
-
-      const timestamp = now();
-      const previousRelation = type === "parent" && task.relations.parent
-        ? relationActivityValue(type, task.relations.parent)
-        : null;
-      this.database.prepare(`
-        INSERT INTO task_relations (
-          relation_type, source_task_id, target_task_id, origin, created_at
-        ) VALUES (?, ?, ?, ?, ?)
-      `).run(relationType, sourceTaskId, targetTaskId, origin, timestamp);
-      this.#touchTask(task.id, version, threadId, threadBinding, timestamp, agentSession);
-      this.#recordTaskActivity(task.id, actor, [{
-        field: "relation",
-        before: previousRelation,
-        after: relationActivityValue(type, relatedTask),
-      }], timestamp);
-      this.database.exec("COMMIT");
-      return {
-        task: this.getTask(task.id),
-        relatedTask: this.getTask(relatedTask.id),
-      };
-    } catch (error) {
-      this.database.exec("ROLLBACK");
-      throw error;
+      if (existing) {
+        this.database.prepare(`
+          DELETE FROM task_relations
+          WHERE relation_type = 'parent' AND target_task_id = ?
+        `).run(task.id);
+      }
+    } else {
+      const existing = this.database.prepare(`
+        SELECT 1
+        FROM task_relations
+        WHERE relation_type = ? AND source_task_id = ? AND target_task_id = ?
+      `).get(relationType, sourceTaskId, targetTaskId);
+      if (existing) {
+        throw new ApiError(409, "RELATION_EXISTS", "This issue relation already exists");
+      }
     }
+
+    const timestamp = now();
+    const previousRelation = type === "parent" && task.relations.parent
+      ? relationActivityValue(type, task.relations.parent)
+      : null;
+    this.database.prepare(`
+      INSERT INTO task_relations (
+        relation_type, source_task_id, target_task_id, origin, created_at
+      ) VALUES (?, ?, ?, ?, ?)
+    `).run(relationType, sourceTaskId, targetTaskId, origin, timestamp);
+    this.#touchTask(task.id, version, threadId, threadBinding, timestamp, agentSession);
+    this.#recordTaskActivity(task.id, actor, [{
+      field: "relation",
+      before: previousRelation,
+      after: relationActivityValue(type, relatedTask),
+    }], timestamp);
+    return {
+      task: this.getTask(task.id),
+      relatedTask: this.getTask(relatedTask.id),
+    };
   }
 
   removeTaskRelation(id, version, type, relatedId, threadId, threadBinding, actor, origin, agentSession) {
@@ -2394,38 +2427,35 @@ export class TaskboardDatabase {
   }
 
   createComment(taskId, input) {
+    return this.#writeIssueRecords(() => this.#insertComment(taskId, input));
+  }
+
+  #insertComment(taskId, input) {
     const id = randomUUID();
     const timestamp = now();
-    this.database.exec("BEGIN IMMEDIATE");
-    try {
-      const task = this.#requireTask(taskId);
-      const changeRevision = this.#nextCommentAttachmentRevision();
-      this.database.prepare(`
-        INSERT INTO comments (
-          id, task_id, body, thread_id, thread_codex_project_id, thread_codex_project_kind,
-          thread_codex_host_id, thread_workspace_path,
-          author_type, author_id, author_name, author_avatar_url,
-          version, created_at, updated_at, change_revision, agent_session
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
-      `).run(
-        id,
-        task.id,
-        input.body,
-        ...(storedThreadBinding(input.threadBinding, input.threadId) ?? [null, null, null, null, null]),
-        input.actor.type,
-        input.actor.id,
-        input.actor.name,
-        input.actor.avatarUrl,
-        timestamp,
-        timestamp,
-        changeRevision,
-        input.agentSession ? JSON.stringify(input.agentSession) : null,
-      );
-      this.database.exec("COMMIT");
-    } catch (error) {
-      this.database.exec("ROLLBACK");
-      throw error;
-    }
+    const task = this.#requireTask(taskId);
+    const changeRevision = this.#nextCommentAttachmentRevision();
+    this.database.prepare(`
+      INSERT INTO comments (
+        id, task_id, body, thread_id, thread_codex_project_id, thread_codex_project_kind,
+        thread_codex_host_id, thread_workspace_path,
+        author_type, author_id, author_name, author_avatar_url,
+        version, created_at, updated_at, change_revision, agent_session
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+    `).run(
+      id,
+      task.id,
+      input.body,
+      ...(storedThreadBinding(input.threadBinding, input.threadId) ?? [null, null, null, null, null]),
+      input.actor.type,
+      input.actor.id,
+      input.actor.name,
+      input.actor.avatarUrl,
+      timestamp,
+      timestamp,
+      changeRevision,
+      input.agentSession ? JSON.stringify(input.agentSession) : null,
+    );
     return this.getComment(id);
   }
 

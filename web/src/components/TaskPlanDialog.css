@@ -1,0 +1,175 @@
+.task-dialog.task-plan-dialog {
+  width: min(820px, calc(100vw - 24px));
+  max-height: min(840px, calc(100dvh - 24px));
+  overflow: hidden;
+}
+
+.task-plan-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.task-plan-dialog > .dialog-header,
+.task-plan-dialog > .dialog-footer {
+  flex: none;
+  gap: 12px;
+  height: auto;
+  padding: 16px 20px;
+}
+
+.task-plan-dialog > .dialog-header {
+  border-bottom: 1px solid var(--border);
+}
+
+.task-plan-dialog h1,
+.task-plan-dialog h2,
+.task-plan-dialog h3,
+.task-plan-dialog p {
+  margin: 0;
+}
+
+.task-plan-dialog h1 { font-size: 17px; }
+.task-plan-dialog h2 { font-size: 22px; }
+.task-plan-dialog h3 { font-size: 14px; }
+
+.task-plan-dialog .dialog-header p,
+.task-plan-footer p,
+.task-plan-dependencies {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.task-plan-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+}
+
+.task-plan-inputs,
+.task-plan-inputs label,
+.task-plan-revise {
+  display: grid;
+  gap: 8px;
+}
+
+.task-plan-inputs { gap: 16px; }
+
+.task-plan-dialog label {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.task-plan-dialog select,
+.task-plan-dialog textarea,
+.task-plan-revise input {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.task-plan-dialog textarea {
+  width: 100%;
+  min-height: 106px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.task-plan-dialog .task-plan-source {
+  display: flex;
+  align-items: center;
+}
+
+.task-plan-summary,
+.task-plan-item-header,
+.task-plan-revise > div {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.task-plan-summary p {
+  margin-top: 6px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.task-plan-summary button,
+.task-plan-revise button {
+  flex: none;
+}
+
+.task-plan-questions,
+.task-plan-item {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.task-plan-questions {
+  margin-top: 14px;
+  background: var(--surface-muted);
+}
+
+.task-plan-questions ul { margin: 6px 0 0; }
+
+.task-plan-list {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-plan-item-header { align-items: center; }
+.task-plan-item-header select { padding: 4px 6px; font-size: 12px; }
+.task-plan-item p { margin: 6px 0; }
+
+.task-plan-item summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.task-plan-item dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.task-plan-item dt { font-weight: 600; }
+.task-plan-item dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.task-plan-revise input { flex: 1; }
+
+.task-plan-dialog .task-plan-error {
+  margin-top: 12px;
+  color: var(--danger);
+}
+
+.task-plan-dialog .task-plan-footer {
+  border-top: 1px solid var(--border);
+}
+
+.task-plan-footer .dialog-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 620px) {
+  .task-plan-dialog .task-plan-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .task-plan-body { padding: 14px; }
+}

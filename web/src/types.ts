@@ -396,6 +396,36 @@ export interface TaskRelations {
   related: TaskRelationSummary[];
 }
 
+export interface TaskPlanItem {
+  key: string;
+  title: string;
+  responsibility: string;
+  input: string;
+  output: string;
+  acceptance: string;
+  executor: "codex" | "user";
+  dependsOn: string[];
+}
+
+export interface TaskPlan {
+  title: string;
+  summary: string;
+  questions: string[];
+  tasks: TaskPlanItem[];
+}
+
+export interface TaskPlanDraft {
+  plan: TaskPlan;
+  goalVersion: number | null;
+  projectDocsVersion: number | null;
+}
+
+export interface CreatedTaskPlan {
+  goal: Task;
+  tasks: Task[];
+  firstTask: Task | null;
+}
+
 export type AgentPlatform = "claude" | "pi" | "agy" | "grok";
 
 export interface AgentSession {

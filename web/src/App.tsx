@@ -92,6 +92,7 @@ import {
   type NewTaskCreateOptions,
   type NewTaskEditorDraft,
 } from "./components/TaskEditor";
+import { TaskPlanDialog } from "./components/TaskPlanDialog";
 import { TaskFilterMenu, type TaskSort } from "./components/TaskFilterMenu";
 import {
   PROJECT_BOARD_DISPLAY_SETTINGS_KEY_PREFIX,
@@ -822,6 +823,7 @@ export function App() {
   const [pendingArchivedTaskDelete, setPendingArchivedTaskDelete] = useState<Task | null>(null);
   const [deletingArchivedTaskId, setDeletingArchivedTaskId] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [taskPlanTarget, setTaskPlanTarget] = useState<{ goal: Task | null } | null>(null);
   const [newTaskDrafts, setNewTaskDrafts] = useState<Record<string, {
     targetProjectId: string | null;
     draft: NewTaskEditorDraft;
@@ -2273,6 +2275,9 @@ export function App() {
   const createParent = detailTask ?? (showsIssueFilters ? rootIssue : null);
   const canCreateIssue = Boolean((selectedProject || isAllProjects) && !isJiraProject
     && createParent?.source !== "jira" && !createParent?.archivedAt);
+  const planGoal = detailTask ?? (showsIssueFilters ? rootIssue : null);
+  const canPlanTasks = localAiChatAvailable && taskboardMetadata?.mode !== "cloud" && canCreateIssue
+    && planGoal?.status !== "done" && planGoal?.status !== "canceled";
 
   const openBoardTaskEditor = useCallback((status: TaskStatus) => {
     if (createParent) openChildTaskEditor(createParent, status);
@@ -3920,6 +3925,15 @@ export function App() {
                 <RefreshIcon color="currentColor" />
               </button>
             )}
+            {canPlanTasks && (
+              <button
+                className="issue-run-trigger no-drag"
+                type="button"
+                onClick={() => setTaskPlanTarget({ goal: planGoal })}
+              >
+                {planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
+              </button>
+            )}
             {canCreateIssue && (
               <button
                 className="icon-button header-create-button workspace-create-issue"
@@ -4662,6 +4676,27 @@ export function App() {
         </div>
       )}
 
+      {taskPlanTarget && (
+        <TaskPlanDialog
+          goal={taskPlanTarget.goal}
+          projects={projects.filter((project) => project.source !== "jira")
+            .map((project) => ({ id: project.id, name: projectNames[project.id] ?? project.name }))}
+          initialProjectId={selectedProject?.id ?? GLOBAL_PROJECT_ID}
+          onClose={() => setTaskPlanTarget(null)}
+          onCreated={({ goal, tasks: createdTasks, firstTask }) => {
+            const byId = new Map([goal, ...createdTasks].map((task) => [task.id, task]));
+            setTasks((current) => sortTasks([...current.filter((task) => !byId.has(task.id)), ...byId.values()]));
+            const addedCount = createdTasks.length + Number(!taskPlanTarget.goal);
+            setProjects((current) => current.map((project) => project.id === goal.projectId
+              ? { ...project, issueCount: project.issueCount + addedCount }
+              : project));
+            setTaskPlanTarget(null);
+            openTaskDetail(goal);
+            showToast(text(`已创建 ${createdTasks.length} 项任务`, `Created ${createdTasks.length} tasks`));
+            if (firstTask) void openTaskInThread(firstTask, canRunInPopup(goal.projectId) ? "popup" : "codex");
+          }}
+        />
+      )}
       {editor && editorDraftKey && (
         <TaskEditor
           key={editorDraftKey}
