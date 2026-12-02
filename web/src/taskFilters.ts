@@ -9,7 +9,8 @@ import { labelDisplayName } from "./labels";
 import type { TaskboardLanguage } from "./i18n";
 
 export type TaskLinkFilter = "all" | "linked" | "unlinked";
-export type TaskFilterKey = "statuses" | "priorities" | "labels" | "link" | "content";
+export type TaskHierarchyFilter = "all" | "root" | "child";
+export type TaskFilterKey = "statuses" | "priorities" | "labels" | "link" | "content" | "hierarchy";
 
 export interface TaskFilters {
   statuses: TaskStatus[];
@@ -17,6 +18,7 @@ export interface TaskFilters {
   labels: string[];
   link: TaskLinkFilter;
   content: string;
+  hierarchy: TaskHierarchyFilter;
 }
 
 export const EMPTY_TASK_FILTERS: TaskFilters = {
@@ -25,6 +27,7 @@ export const EMPTY_TASK_FILTERS: TaskFilters = {
   labels: [],
   link: "all",
   content: "",
+  hierarchy: "all",
 };
 
 function isTaskStatus(value: string): value is TaskStatus {
@@ -40,6 +43,7 @@ export function readTaskFilters(): TaskFilters {
   const statuses = (params.get("status") ?? "").split(",").filter(isTaskStatus);
   const priorities = (params.get("priority") ?? "").split(",").filter(isTaskPriority);
   const linkValue = params.get("linked");
+  const hierarchy = params.get("hierarchy");
 
   return {
     statuses,
@@ -47,6 +51,7 @@ export function readTaskFilters(): TaskFilters {
     labels: params.getAll("label").filter(Boolean),
     link: linkValue === "yes" ? "linked" : linkValue === "no" ? "unlinked" : "all",
     content: params.get("content") ?? "",
+    hierarchy: hierarchy === "root" || hierarchy === "child" ? hierarchy : "all",
   };
 }
 
@@ -69,6 +74,9 @@ export function writeTaskFilters(filters: TaskFilters) {
   if (filters.content.trim()) url.searchParams.set("content", filters.content.trim());
   else url.searchParams.delete("content");
 
+  if (filters.hierarchy === "all") url.searchParams.delete("hierarchy");
+  else url.searchParams.set("hierarchy", filters.hierarchy);
+
   window.history.replaceState(null, "", url);
 }
 
@@ -77,7 +85,8 @@ export function taskFilterCount(filters: TaskFilters): number {
     + Number(filters.priorities.length > 0)
     + Number(filters.labels.length > 0)
     + Number(filters.link !== "all")
-    + Number(Boolean(filters.content.trim()));
+    + Number(Boolean(filters.content.trim()))
+    + Number(filters.hierarchy !== "all");
 }
 
 export function matchesTaskSearch(task: Task, search: string, language: TaskboardLanguage): boolean {
@@ -101,6 +110,8 @@ export function matchesTaskFilters(
   filters: TaskFilters,
   omit?: TaskFilterKey,
 ): boolean {
+  if (omit !== "hierarchy" && filters.hierarchy === "root" && task.relations.parent) return false;
+  if (omit !== "hierarchy" && filters.hierarchy === "child" && !task.relations.parent) return false;
   if (omit !== "statuses" && filters.statuses.length && !filters.statuses.includes(task.status)) {
     return false;
   }

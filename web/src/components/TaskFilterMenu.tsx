@@ -37,7 +37,7 @@ import { TaskboardIcon } from "./TaskboardIcon";
 
 export type TaskSort = "default" | "name" | "priority";
 
-type SubmenuName = "statuses" | "priorities" | "labels" | "sort";
+type SubmenuName = "statuses" | "priorities" | "labels" | "hierarchy" | "sort";
 
 interface TaskFilterMenuProps {
   tasks: Task[];
@@ -198,10 +198,31 @@ export function TaskFilterMenu({ tasks, search, labels, filters, onChange, sort,
     toggle: () => toggleLabel(label),
   })), [counts, filters, labels, language, text]);
 
+  const hierarchyLabel = text("议题层级", "Issue hierarchy");
+  const hierarchyCandidates = tasks.filter((task) =>
+    matchesTaskSearch(task, search, language) && matchesTaskFilters(task, filters, "hierarchy"),
+  );
+  const hierarchyOptions = ([
+    ["all", text("全部议题", "All issues")],
+    ["root", text("仅顶层议题", "Top-level issues only")],
+    ["child", text("仅子议题", "Sub-issues only")],
+  ] as const).map(([value, label]): FilterOption => ({
+    id: `hierarchy-${value}`,
+    label,
+    category: hierarchyLabel,
+    count: hierarchyCandidates.filter((task) =>
+      matchesTaskFilters(task, { ...filters, hierarchy: value }),
+    ).length,
+    selected: filters.hierarchy === value,
+    icon: <LinearIcon name="displayOptions" />,
+    toggle: () => onChange({ ...filters, hierarchy: value }),
+  }));
+
   const optionsBySubmenu: Partial<Record<SubmenuName, FilterOption[]>> = {
     statuses: statusOptions,
     priorities: priorityOptions,
     labels: labelOptions,
+    hierarchy: hierarchyOptions,
   };
 
   const sortOptions: { value: TaskSort; label: string }[] = [
@@ -211,6 +232,13 @@ export function TaskFilterMenu({ tasks, search, labels, filters, onChange, sort,
   ];
 
   const categories = [
+    {
+      id: "hierarchy" as const,
+      label: hierarchyLabel,
+      keywords: "hierarchy parent child sub-issue 父议题 子议题",
+      icon: <LinearIcon name="displayOptions" />,
+      summary: filters.hierarchy === "all" ? null : hierarchyOptions.find((option) => option.selected)?.label,
+    },
     {
       id: "statuses" as const,
       label: text("状态", "Status"),
@@ -259,7 +287,7 @@ export function TaskFilterMenu({ tasks, search, labels, filters, onChange, sort,
     return `${category.label} ${category.keywords}`.toLowerCase().includes(normalizedRootQuery);
   });
   const quickOptions = normalizedRootQuery
-    ? [...statusOptions, ...priorityOptions, ...labelOptions].filter((option) =>
+    ? [...statusOptions, ...priorityOptions, ...labelOptions, ...hierarchyOptions].filter((option) =>
       `${option.label} ${option.keywords ?? ""}`.toLowerCase().includes(normalizedRootQuery),
     )
     : [];
