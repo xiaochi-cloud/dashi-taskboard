@@ -3267,13 +3267,14 @@ export function App() {
     }
   }
 
-  function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
-    void dispatchIssueToCodex(task.id, comment.id).then(({ thread }) => {
+  async function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
+    try {
+      const { thread } = await dispatchIssueToCodex(task.id, comment.id);
       setDispatchedAiThread(thread);
       if (destination === "popup") openAiExecutionInPopup(thread);
       else openAiExecution(thread, task.threadBinding);
       showToast(text("评论已交给 Codex。", "Comment sent to Codex."));
-    }, (error) => {
+    } catch (error) {
       const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
         ? text(
           "原 Codex 会话正被另一个窗口或终端占用。退出那里的会话后再重试。",
@@ -3285,9 +3286,9 @@ export function App() {
         `Comment saved. Sending it to Codex failed. ${reason}`,
       ), {
         label: text("重试", "Retry"),
-        run: () => dispatchTaskComment(task, comment, destination),
+        run: () => void dispatchTaskComment(task, comment, destination),
       });
-    });
+    }
   }
 
   function expandCodexSidebar() {

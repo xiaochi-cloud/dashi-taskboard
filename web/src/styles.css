@@ -3707,35 +3707,26 @@ kbd {
 .comment-status-action {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .comment-dispatch-select {
   max-width: 100%;
+  min-height: 28px;
   border: var(--border-hairline) solid var(--border);
   border-radius: 6px;
   background: var(--surface);
   color: var(--text-primary);
-  padding: 3px 4px;
+  padding: 3px 6px;
   font: inherit;
 }
 
-.comment-status-action .board-setting-switch {
-  width: 30px;
-  height: 18px;
-}
-
-.comment-status-action .board-setting-switch > span:first-child {
-  top: 3px;
-  width: 12px;
-  height: 12px;
-}
-
-.comment-status-action .board-setting-switch.is-on > span:first-child {
-  transform: translateX(12px);
+.comment-status-action input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .issue-properties {
