@@ -162,7 +162,7 @@ export function BoardColumn({
             <span className="column-running-count">{text(`正在执行 ${runningCount}`, `Running ${runningCount}`)}</span>
           )}
         </div>
-        {(createEnabled || claimableTasks.length > 0 || claimingAll || recoverableCount > 0 || recoveringAll) && (
+        {(createEnabled || claimableTasks.length > 0 || claimingAll || status === "in_progress") && (
           <div className="column-actions">
             {(claimableTasks.length > 0 || claimingAll) && (
               <button
@@ -174,17 +174,21 @@ export function BoardColumn({
                 {claimingAll ? text("认领中…", "Claiming…") : text("一键认领", "Claim all")}
               </button>
             )}
-            {(recoverableCount > 0 || recoveringAll) && (
-              <button
-                type="button"
-                className="issue-run-trigger"
-                disabled={recoveringAll}
-                aria-busy={recoveringAll}
-                title={text("继续当前范围内议题的原 Codex 对话", "Continue the original Codex conversations in the current view")}
-                onClick={() => void recoverAll()}
+            {status === "in_progress" && (
+              <span title={recoverableCount === 0
+                ? text("当前范围内没有可恢复的 Codex 议题", "No Codex issues can be resumed in the current view")
+                : text("继续当前范围内议题的原 Codex 对话", "Continue the original Codex conversations in the current view")}
               >
-                {recoveringAll ? text("恢复中…", "Resuming…") : text("一键恢复", "Resume all")}
-              </button>
+                <button
+                  type="button"
+                  className="issue-run-trigger"
+                  disabled={recoveringAll || recoverableCount === 0}
+                  aria-busy={recoveringAll}
+                  onClick={() => void recoverAll()}
+                >
+                  {recoveringAll ? text("恢复中…", "Resuming…") : text("一键恢复", "Resume all")}
+                </button>
+              </span>
             )}
             {createEnabled && (
               <button
