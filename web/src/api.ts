@@ -140,6 +140,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     body = (await response.json()) as T & ApiErrorBody;
   } catch (error) {
+    init?.signal?.throwIfAborted();
     if ((error as Error).name === "AbortError") throw error;
     body = {} as T & ApiErrorBody;
   }
@@ -571,11 +572,26 @@ export function listArchivedTasks(projectId?: string, signal?: AbortSignal): Pro
 }
 
 export async function createTask(projectId: string, draft: TaskDraft, threadId?: string): Promise<Task> {
-  const data = await request<{ task: Task }>("/api/tasks", {
-    method: "POST",
-    body: JSON.stringify({ projectId, ...draft, ...(threadId ? { threadId } : {}) }),
-  });
-  return data.task;
+  const signal = AbortSignal.timeout(15_000);
+  try {
+    const data = await request<{ task: Task }>("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify({ projectId, ...draft, ...(threadId ? { threadId } : {}) }),
+      signal,
+    });
+    return data.task;
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    throw new ApiError(0, {
+      error: {
+        code: "ISSUE_CREATE_TIMEOUT",
+        message: apiText(
+          "创建议题超时，未能确认是否保存成功。请先查看议题列表，再决定是否重试。",
+          "Issue creation timed out. Check the issue list before retrying.",
+        ),
+      },
+    });
+  }
 }
 
 export async function updateTask(task: Task, draft: TaskDraft, threadId?: string): Promise<Task> {
