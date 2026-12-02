@@ -45,6 +45,7 @@ import { TaskboardDatabase } from "./database.mjs";
 import { createJiraConfigStore } from "./jira-config.mjs";
 import { createJiraIntegration } from "./jira-integration.mjs";
 import { ProjectSummaryService } from "./project-summary.mjs";
+import { generateIssueDraft } from "./issue-draft.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const execFileAsync = promisify(execFile);
@@ -2180,6 +2181,21 @@ export function createTaskboardServer(options = {}) {
           decodeRouteSegment(projectSummaryRoute[1], "Project id"),
         );
         return sendJson(response, 200, projectSummary.get(projectId));
+      }
+
+      if (pathname === "/api/local/ai/issue-draft") {
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        assertNoQuery(url.searchParams, "POST /api/local/ai/issue-draft");
+        const body = await readJson(request);
+        assertPlainObject(body);
+        assertAllowedKeys(body, new Set(["notes"]));
+        const notes = stringField(body.notes, "notes", { required: true, maxLength: 20_000 });
+        const draft = await generateIssueDraft(notes, {
+          executable: resolved.codexExecutable,
+          workspacePath: PROJECT_ROOT,
+          env: codexProcessEnvironment,
+        });
+        return sendJson(response, 200, { draft });
       }
 
       if (pathname === "/api/local/ai/threads") {

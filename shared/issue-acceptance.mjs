@@ -1,0 +1,3 @@
+export const ISSUE_ACCEPTANCE_ZH = "交付时在最终回复中逐项说明验收标准、实际验证步骤和观察到的结果，并附上可打开的证据。涉及界面时，提供关键操作结果的截图。其他任务提供可复现的命令与关键输出、运行记录或产物链接。将证据随结果写入 Taskboard 议题，能上传时将截图作为附件。若有项目未验收，明确列出未验证项和原因。";
+
+export const ISSUE_ACCEPTANCE_EN = "In your final reply, report each acceptance criterion, the steps you actually verified, and the observed result, with accessible evidence. For UI changes, include screenshots of the key results. For other work, include a reproducible command and its relevant output, a run record, or an artifact link. Record the results and evidence on the Taskboard issue, attaching screenshots when uploads are available. List any unverified criteria and why.";

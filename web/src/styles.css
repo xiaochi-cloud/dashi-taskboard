@@ -4672,6 +4672,24 @@ kbd {
   background: var(--surface);
 }
 
+.issue-ai-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.issue-ai-draft .composer-description textarea {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: revert;
+}
+
+.issue-ai-draft > .button {
+  align-self: flex-start;
+}
+
 .task-form-dock > .property-row {
   padding: 4px 20px 0;
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { signalProcessTree } from "../shared/process-tree.mjs";
 import { resolveCodexPermissions } from "../shared/codex-permissions.mjs";
 import { ApiError } from "../shared/api-fields.mjs";
+import { ISSUE_ACCEPTANCE_ZH } from "../shared/issue-acceptance.mjs";
 import {
   ComposerCatalog,
   discoverAppServerAiCatalog,
@@ -315,6 +316,7 @@ export class AiChatService {
         const message = [
           `请处理 Taskboard 任务「${task.title}」（${task.identifier}）。`,
           "请处理此请求并汇报结果。仅在需要更多上下文或更新任务状态时，通过当前看板核对议题与工作区。",
+          ISSUE_ACCEPTANCE_ZH,
           comment && `本次用户反馈（${comment.authorName}）\n${comment.body}`,
           comment?.attachments?.length && `评论附件\n${comment.attachments.map((asset) => (
             `- ${asset.filename}（附件 ID ${asset.id}）`

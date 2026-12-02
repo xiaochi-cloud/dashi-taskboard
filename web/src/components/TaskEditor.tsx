@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
+import { requestIssueDraft } from "../api";
 import {
   taskPriorityLabel,
   taskStatusLabel,
@@ -109,6 +110,7 @@ interface TaskEditorProps {
   developmentScan: DevelopmentScan;
   developmentScanLoading: boolean;
   canRunInPopup: boolean;
+  canDraftWithAi?: boolean;
   onCreateLabel: (label: string) => Promise<void>;
   onCancel: (draft: NewTaskEditorDraft | null) => void;
   onSave: (
@@ -168,6 +170,7 @@ export function TaskEditor({
   developmentScan,
   developmentScanLoading,
   canRunInPopup,
+  canDraftWithAi,
   onCreateLabel,
   onCancel,
   onSave,
@@ -203,6 +206,9 @@ export function TaskEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<TaskEditorError | null>(null);
   const [attachmentError, setAttachmentError] = useState<TaskEditorError | null>(null);
+  const [draftNotes, setDraftNotes] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const draftingMode = draftNotes !== null;
 
   const developmentOptions = useMemo(() => {
     const options = [...developmentScan.contexts];
@@ -346,13 +352,36 @@ export function TaskEditor({
       observer.disconnect();
       cancelAnimationFrame(resizeFrame);
     };
-  }, [title]);
+  }, [title, draftingMode]);
+
+  async function fillAiDraft() {
+    if (!draftNotes?.trim() || drafting) return;
+    setDrafting(true);
+    setError(null);
+    try {
+      const draft = await requestIssueDraft(draftNotes.trim());
+      setTitle(draft.title);
+      setDescriptionSegments((current) => [
+        ...createInlineMediaSegments(draft.description, referenceTasks),
+        ...current.filter((segment) => segment.type !== "text"),
+      ]);
+      setDraftNotes(null);
+      requestAnimationFrame(() => titleRef.current?.focus());
+    } catch {
+      setError([
+        "起草失败。请确认本机 Codex 已登录后重试。",
+        "Could not draft the issue. Check that you are signed in to Codex and try again.",
+      ]);
+    } finally {
+      setDrafting(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const intent = createSubmitIntentRef.current;
     createSubmitIntentRef.current = null;
-    if (!intent || saving) return;
+    if (!intent || saving || draftingMode) return;
     const keepOpen = createMore && intent === "create";
     if (projectOptions && !projectId) {
       setError(["请选择项目。", "Select a project."]);
@@ -484,6 +513,22 @@ export function TaskEditor({
             <strong id="task-dialog-title">{text("新建议题", "New issue")}</strong>
           </div>
           <div className="dialog-header-actions">
+            {canDraftWithAi && (
+              <button
+                type="button"
+                className="button secondary"
+                disabled={saving || drafting}
+                onClick={() => {
+                  setError(null);
+                  setDraftNotes(draftingMode ? null : [
+                    title,
+                    ...descriptionSegments.flatMap((segment) => segment.type === "text" ? [segment.text] : []),
+                  ].filter(Boolean).join("\n\n").slice(0, 20_000));
+                }}
+              >
+                {draftingMode ? text("返回编辑", "Back to editor") : text("AI 起草", "Draft with AI")}
+              </button>
+            )}
             <button
               type="button"
               className="icon-button dialog-expand"
@@ -507,25 +552,52 @@ export function TaskEditor({
         </header>
 
         <div className="form-body">
-          <label className="composer-title">
-            <span className="sr-only">{text("标题", "Title")}</span>
-            <textarea ref={titleRef} rows={1} value={title} onChange={(event) => setTitle(event.target.value.replace(/\n/g, ""))} placeholder={text("议题标题", "Issue title")} maxLength={240} autoComplete="off" />
-          </label>
-          <InlineMediaComposer
-            ref={descriptionComposerRef}
-            className="composer-description inline-media-description"
-            segments={descriptionSegments}
-            mentionTasks={tasks}
-            referenceTasks={referenceTasks}
-            completionContext={projectId ? { projectId, surface: "issue-description" } : undefined}
-            placeholder={text("添加描述…", "Add description…")}
-            ariaLabel={text("描述", "Description")}
-            disabled={saving}
-            allowAttachments
-            onChange={setDescriptionSegments}
-            onError={setAttachmentError}
-          />
-
+          {draftingMode ? (
+            <div className="issue-ai-draft">
+              <label className="composer-description">
+                <span>{text("你想创建什么任务？", "What issue do you want to create?")}</span>
+                <textarea
+                  rows={3}
+                  autoFocus
+                  value={draftNotes}
+                  maxLength={20_000}
+                  disabled={drafting}
+                  onChange={(event) => setDraftNotes(event.target.value)}
+                  placeholder={text("写几句需求或粘贴已有说明…", "Describe the request or paste your notes…")}
+                />
+              </label>
+              <button
+                type="button"
+                className="button primary"
+                aria-busy={drafting}
+                disabled={drafting || !draftNotes.trim()}
+                onClick={() => void fillAiDraft()}
+              >
+                {drafting ? text("正在起草…", "Drafting…") : text("生成并填入", "Generate and fill")}
+              </button>
+            </div>
+          ) : (
+            <>
+              <label className="composer-title">
+                <span className="sr-only">{text("标题", "Title")}</span>
+                <textarea ref={titleRef} rows={1} value={title} onChange={(event) => setTitle(event.target.value.replace(/\n/g, ""))} placeholder={text("议题标题", "Issue title")} maxLength={240} autoComplete="off" />
+              </label>
+              <InlineMediaComposer
+                ref={descriptionComposerRef}
+                className="composer-description inline-media-description"
+                segments={descriptionSegments}
+                mentionTasks={tasks}
+                referenceTasks={referenceTasks}
+                completionContext={projectId ? { projectId, surface: "issue-description" } : undefined}
+                placeholder={text("添加描述…", "Add description…")}
+                ariaLabel={text("描述", "Description")}
+                disabled={saving}
+                allowAttachments
+                onChange={setDescriptionSegments}
+                onError={setAttachmentError}
+              />
+            </>
+          )}
         </div>
 
         <div className="task-form-dock">
@@ -757,7 +829,7 @@ export function TaskEditor({
           )}
 
           <footer className="dialog-footer">
-            <button className="composer-attach-icon" type="button" disabled={saving} onClick={() => attachmentInputRef.current?.click()} aria-label={text("上传附件", "Upload attachments")}>
+            <button className="composer-attach-icon" type="button" disabled={saving || draftingMode} onClick={() => attachmentInputRef.current?.click()} aria-label={text("上传附件", "Upload attachments")}>
               <AttachmentIcon color="currentColor" />
             </button>
             <input ref={attachmentInputRef} type="file" multiple hidden onChange={(event) => { if (event.currentTarget.files) descriptionComposerRef.current?.addFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
@@ -778,7 +850,7 @@ export function TaskEditor({
               <button
                 className="button secondary"
                 type="submit"
-                disabled={saving}
+                disabled={saving || draftingMode}
                 onClick={() => {
                   createSubmitIntentRef.current = "run";
                 }}
@@ -790,7 +862,7 @@ export function TaskEditor({
               <button
                 className="button primary"
                 type="submit"
-                disabled={saving}
+                disabled={saving || draftingMode}
                 onClick={() => {
                   createSubmitIntentRef.current = "create";
                 }}
