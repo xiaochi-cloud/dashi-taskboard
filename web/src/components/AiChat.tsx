@@ -1931,7 +1931,9 @@ export function AiChat({
       )
     ) return;
     restorePersistedConversationFromDraft();
-  }, [draftOrigin?.issueId, draftOrigin?.projectId, issueId, projectId]);
+  // An explicit composer request can target a project from the all-projects board.
+  // Only discard its draft when the board context changes.
+  }, [issueId, projectId]);
 
   function beginNewConversation() {
     const input = buildThreadCreateInput(projectId ?? "", issueId);

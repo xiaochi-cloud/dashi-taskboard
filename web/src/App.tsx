@@ -1626,14 +1626,14 @@ export function App() {
     return [...new Set(labels)];
   }
 
-  function openChildTaskEditor(parent: Task) {
+  function openChildTaskEditor(parent: Task, status: TaskStatus = "todo") {
     setNewTaskDraft({
       projectId: selectedProjectId,
       targetProjectId: parent.projectId,
       draft: {
         title: "",
         descriptionSegments: [],
-        status: "todo",
+        status,
         priority: "none",
         assignee: currentUser,
         selectedLabels: inheritedLabelsForChild(parent),
@@ -1644,7 +1644,7 @@ export function App() {
         relations: { parentId: parent.id, relatedIds: [], subIssueIds: [] },
       },
     });
-    setEditor({ status: "todo", projectId: parent.projectId });
+    setEditor({ status, projectId: parent.projectId });
   }
 
   function closeTaskDetail() {
@@ -2315,6 +2315,14 @@ export function App() {
 
   const rootIssues = useMemo(() => referenceTasks.filter((task) => !task.relations.parent), [referenceTasks]);
   const rootIssue = rootIssues.find((task) => task.id === rootIssueId) ?? null;
+
+  function openBoardTaskEditor(status: TaskStatus) {
+    if (rootIssue) {
+      openChildTaskEditor(rootIssue, status);
+    } else {
+      setEditor({ status });
+    }
+  }
   const rootScope = useMemo(() => {
     if (!rootIssue) return null;
     const childrenByParent = new Map<string, string[]>();
@@ -4210,7 +4218,7 @@ export function App() {
                         showCreatedAt={Boolean(boardDisplaySettings.createdAt)}
                         createEnabled={!isJiraProject}
                         onCreateLabel={persistProjectLabel}
-                        onCreate={(initialStatus) => setEditor({ status: initialStatus })}
+                        onCreate={openBoardTaskEditor}
                         onEdit={openTaskDetail}
                         onUpdate={updateTaskProperties}
                         onComplete={(task) => moveTask(task, "done")}
@@ -4259,7 +4267,7 @@ export function App() {
                     onTabChange={setOtherTasksTab}
                     onCreate={isJiraProject
                       ? undefined
-                      : (initialStatus) => setEditor({ status: initialStatus })}
+                      : openBoardTaskEditor}
                     onRestore={(task) => void restoreArchivedTask(task)}
                     onDelete={setPendingArchivedTaskDelete}
                     onEdit={openTaskDetail}
@@ -4510,6 +4518,18 @@ export function App() {
           developmentScanLoading={developmentScanLoading}
           canRunInPopup={editorProjectId !== null && canRunInPopup(editorProjectId)}
           canDraftWithAi={localAiChatAvailable}
+          onCreateWithAi={localAiChatAvailable ? (parent, status, title) => {
+            const identifier = parent.identifier;
+            setAiOpenThreadRequest({
+              projectId: parent.projectId,
+              issueId: null,
+              composerText: text(
+                `请和我讨论要创建的子议题。等我确认后，用 taskctl 在项目 ${parent.projectId} 创建议题，初始状态为 ${status}，立即将 ${identifier} 设为父议题并核对关系。`,
+                `Discuss the child issue with me. After I confirm, use taskctl to create it in project ${parent.projectId} with status ${status}, immediately set ${identifier} as its parent, and verify the relation.`,
+              ) + (title ? `\n\n${title}` : ""),
+              requestId: ++aiOpenThreadRequestSequenceRef.current,
+            });
+          } : undefined}
           onCreateLabel={(label) => persistProjectLabel(label, editorProjectId ?? selectedProjectId)}
           onCancel={(draft) => {
             setNewTaskDraft(draft ? {
