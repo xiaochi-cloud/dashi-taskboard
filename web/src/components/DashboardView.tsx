@@ -756,7 +756,7 @@ export function DashboardView({
                   <div className="dashboard-running-footer">
                     <span className="task-processing is-running">
                       <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />
-                      <span className="task-processing-label">{text("正在处理…", "Processing…")}</span>
+                      <span className="task-processing-label">{text("AI 正在处理", "AI working")}</span>
                     </span>
                     <TaskConversationMenu
                       conversations={presentations[task.id].conversations}

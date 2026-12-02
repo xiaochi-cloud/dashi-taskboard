@@ -218,7 +218,7 @@ function ProcessingLabel({ processing, agentWork }: {
   return (
     <span className="task-processing-label">
       {running
-        ? (elapsed ? text(`正在执行 · ${elapsed}`, `Running · ${elapsed}`) : text("正在执行", "Running"))
+        ? (elapsed ? text(`AI 处理中 · ${elapsed}`, `AI working · ${elapsed}`) : text("AI 正在处理", "AI working"))
         : agentWork ? text("暂无运行信号", "No active run signal") : text("人工处理中", "In progress · Manual")}
     </span>
   );
