@@ -7553,6 +7553,72 @@ kbd {
   gap: 5px;
 }
 
+.root-issue-filter {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  border: var(--border-hairline) solid var(--border);
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+
+.root-issue-filter.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.root-issue-filter-trigger,
+.root-issue-filter-clear {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.root-issue-filter-clear {
+  width: 22px;
+  padding: 0;
+}
+
+.root-issue-filter-clear svg {
+  width: 13px;
+  height: 13px;
+}
+
+.root-issue-filter button:hover {
+  background: var(--surface-hover);
+}
+
+.root-issue-filter button:focus-visible,
+.root-issue-filter-popover .issue-relation-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.root-issue-filter-popover {
+  position: fixed;
+}
+
+@media (pointer: coarse) {
+  .root-issue-filter button,
+  .root-issue-filter-popover .issue-relation-results > button {
+    min-height: 44px;
+  }
+
+  .root-issue-filter-clear {
+    min-width: 44px;
+  }
+}
+
 .search-field,
 .task-filter-trigger,
 .other-tasks-trigger {
