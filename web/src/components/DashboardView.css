@@ -368,10 +368,6 @@
   fill: url("#dashboard-progress-area");
 }
 
-.dashboard-view .dashboard-progress-forecast-area {
-  fill: url("#dashboard-progress-forecast-area");
-}
-
 .dashboard-view .dashboard-progress-line {
   fill: none;
   stroke-linecap: round;
@@ -382,14 +378,6 @@
 .dashboard-view .dashboard-progress-line.tone-scope { stroke: var(--text-quaternary); }
 .dashboard-view .dashboard-progress-line.tone-started { stroke: #6a79ff; }
 .dashboard-view .dashboard-progress-line.tone-completed { stroke: #22b889; }
-
-.dashboard-view .dashboard-progress-projection {
-  fill: none;
-  stroke: #22b889;
-  stroke-dasharray: 2 2.6;
-  stroke-linecap: round;
-  stroke-width: 1.1;
-}
 
 .dashboard-view .dashboard-progress-delivery-bar {
   fill: #22b889;
@@ -661,6 +649,31 @@
 .dashboard-view .dashboard-attention-row {
   grid-template-columns: 16px minmax(0, 1fr) auto;
   min-height: 42px;
+}
+
+.dashboard-view .dashboard-review-link {
+  min-height: 28px;
+  margin-inline-start: auto;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dashboard-view .dashboard-summary-time,
+.dashboard-view .dashboard-progress-note {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dashboard-view .dashboard-summary-time {
+  grid-column: 2;
+  justify-self: end;
 }
 
 .dashboard-view .dashboard-attention-mark {

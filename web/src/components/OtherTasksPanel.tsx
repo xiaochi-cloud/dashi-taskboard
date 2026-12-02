@@ -24,6 +24,7 @@ interface ArchivedTaskCardProps {
   task: Task;
   busy: boolean;
   restoring: boolean;
+  onOpenTask: (task: Task) => void;
   onRestore: (task: Task) => void;
   onDelete: (task: Task) => void;
 }
@@ -32,6 +33,7 @@ function ArchivedTaskCard({
   task,
   busy,
   restoring,
+  onOpenTask,
   onRestore,
   onDelete,
 }: ArchivedTaskCardProps) {
@@ -39,6 +41,12 @@ function ArchivedTaskCard({
   const displayIdentifier = task.externalKey ?? task.identifier;
   return (
     <article className={`task-card task-card-sidebar archived-task-card status-${task.status}`}>
+      <button
+        className="task-card-open"
+        type="button"
+        aria-label={text(`查看归档议题 ${displayIdentifier}: ${task.title}`, `View archived issue ${displayIdentifier}: ${task.title}`)}
+        onClick={() => onOpenTask(task)}
+      />
       <div className="card-topline">
         <span className="task-identifier">ID: {displayIdentifier}</span>
         <span className="archived-task-date">{archivedDate(task.archivedAt, locale, text)}</span>
@@ -82,6 +90,7 @@ interface ArchivedTasksColumnProps {
   hasActiveFilters: boolean;
   restoringTaskId: string | null;
   deletingTaskId: string | null;
+  onOpenTask: (task: Task) => void;
   onRestore: (task: Task) => void;
   onDelete: (task: Task) => void;
 }
@@ -91,6 +100,7 @@ export function ArchivedTasksColumn({
   hasActiveFilters,
   restoringTaskId,
   deletingTaskId,
+  onOpenTask,
   onRestore,
   onDelete,
 }: ArchivedTasksColumnProps) {
@@ -114,6 +124,7 @@ export function ArchivedTasksColumn({
             task={task}
             busy={restoringTaskId !== null || deletingTaskId !== null}
             restoring={restoringTaskId === task.id}
+            onOpenTask={onOpenTask}
             onRestore={onRestore}
             onDelete={onDelete}
           />
@@ -160,7 +171,6 @@ interface OtherTasksPanelProps {
   onDelete: (task: Task) => void;
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
-  onComplete: (task: Task) => Promise<void>;
   onContextMenu: (task: Task, position: { x: number; y: number }) => void;
   onDragStart: (task: Task, height: number) => void;
   onDragEnd: () => void;
@@ -199,7 +209,6 @@ export function OtherTasksPanel({
   onDelete,
   onEdit,
   onUpdate,
-  onComplete,
   onContextMenu,
   onDragStart,
   onDragEnd,
@@ -300,6 +309,7 @@ export function OtherTasksPanel({
             task={task}
             busy={restoringTaskId !== null || deletingTaskId !== null}
             restoring={restoringTaskId === task.id}
+              onOpenTask={onEdit}
             onRestore={onRestore}
             onDelete={onDelete}
           />
@@ -327,7 +337,6 @@ export function OtherTasksPanel({
               onCreateLabel={(label) => onCreateLabel(label, task.projectId)}
               onEdit={onEdit}
               onUpdate={onUpdate}
-              onComplete={onComplete}
               onContextMenu={onContextMenu}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}

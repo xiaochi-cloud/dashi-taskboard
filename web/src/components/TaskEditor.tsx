@@ -86,6 +86,8 @@ export interface NewTaskCreateOptions {
 export interface NewTaskEditorDraft {
   title: string;
   descriptionSegments: InlineMediaSegment[];
+  draftNotes: string;
+  draftingMode: boolean;
   status: TaskStatus;
   priority: TaskPriority;
   assignee: ActorIdentity;
@@ -99,27 +101,31 @@ export interface NewTaskEditorDraft {
 
 interface TaskEditorProps {
   projectId: string | null;
+  projectName?: string;
+  parent?: Task;
   projectOptions?: Array<{ id: string; name: string }>;
   onProjectChange?: (projectId: string | null) => void;
   tasks: Task[];
   referenceTasks: Task[];
   initialStatus: TaskStatus;
   initialDraft: NewTaskEditorDraft | null;
+  initialLabels: string[];
   labels: string[];
   currentUser: ActorIdentity;
   developmentScan: DevelopmentScan;
   developmentScanLoading: boolean;
   canRunInPopup: boolean;
   canDraftWithAi?: boolean;
-  onCreateWithAi?: (parent: Task, status: TaskStatus, title: string) => void;
+  onCreateWithAi?: (parent: Task, status: TaskStatus, notes: string) => void;
   onCreateLabel: (label: string) => Promise<void>;
-  onCancel: (draft: NewTaskEditorDraft | null) => void;
+  onCancel: (draft: NewTaskEditorDraft) => void;
+  onOpenCreatedTask: (task: Task) => void;
   onSave: (
     draft: TaskDraft,
     inlineFiles: PendingInlineAttachment[],
     inlineImages: PendingInlineImage[],
     createOptions?: NewTaskCreateOptions,
-  ) => Promise<void>;
+  ) => Promise<Task | null>;
 }
 
 function isoDate(date: Date): string {
@@ -160,12 +166,15 @@ function contextLabel(
 
 export function TaskEditor({
   projectId,
+  projectName,
+  parent,
   projectOptions,
   onProjectChange,
   tasks,
   referenceTasks,
   initialStatus,
   initialDraft,
+  initialLabels,
   labels: availableLabels,
   currentUser,
   developmentScan,
@@ -175,6 +184,7 @@ export function TaskEditor({
   onCreateWithAi,
   onCreateLabel,
   onCancel,
+  onOpenCreatedTask,
   onSave,
 }: TaskEditorProps) {
   const { language, locale, text } = useTaskboardI18n();
@@ -189,15 +199,15 @@ export function TaskEditor({
   const [descriptionSegments, setDescriptionSegments] = useState<InlineMediaSegment[]>(
     () => initialDraft?.descriptionSegments ?? createInlineMediaSegments(),
   );
-  const [status, setStatus] = useState<TaskStatus>(initialStatus);
+  const [status, setStatus] = useState<TaskStatus>(initialDraft?.status ?? initialStatus);
   const [priority, setPriority] = useState<TaskPriority>(initialDraft?.priority ?? "none");
   const [assignee, setAssignee] = useState<ActorIdentity>(initialDraft?.assignee ?? currentUser);
-  const [selectedLabels, setSelectedLabels] = useState<string[]>(initialDraft?.selectedLabels ?? []);
+  const [selectedLabels, setSelectedLabels] = useState<string[]>(initialDraft?.selectedLabels ?? initialLabels);
   const [developmentContext, setDevelopmentContext] = useState<DevelopmentContext | null>(initialDraft?.developmentContext ?? null);
   const [startDate] = useState(initialDraft?.startDate ?? "");
   const [dueDate, setDueDate] = useState(initialDraft?.dueDate ?? "");
   const [recurrence, setRecurrence] = useState<Recurrence | null>(initialDraft?.recurrence ?? null);
-  const [parentId, setParentId] = useState<string | null>(initialDraft?.relations.parentId ?? null);
+  const [parentId, setParentId] = useState<string | null>(parent?.id ?? initialDraft?.relations.parentId ?? null);
   const [relatedIds, setRelatedIds] = useState<string[]>(initialDraft?.relations.relatedIds ?? []);
   const [subIssueIds, setSubIssueIds] = useState<string[]>(initialDraft?.relations.subIssueIds ?? []);
   const [createMore, setCreateMore] = useState(false);
@@ -208,9 +218,10 @@ export function TaskEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<TaskEditorError | null>(null);
   const [attachmentError, setAttachmentError] = useState<TaskEditorError | null>(null);
-  const [draftNotes, setDraftNotes] = useState<string | null>(null);
+  const [draftNotes, setDraftNotes] = useState(initialDraft?.draftNotes ?? "");
+  const [draftingMode, setDraftingMode] = useState(Boolean(canDraftWithAi && initialDraft?.draftingMode));
   const [drafting, setDrafting] = useState(false);
-  const draftingMode = draftNotes !== null;
+  const [savedIssue, setSavedIssue] = useState<Task | null>(null);
 
   const developmentOptions = useMemo(() => {
     const options = [...developmentScan.contexts];
@@ -222,7 +233,7 @@ export function TaskEditor({
 
   const taskById = useMemo(() => new Map(tasks.map((candidate) => [candidate.id, candidate])), [tasks]);
   const availableRelationTasks = tasks.filter((candidate) => candidate.archivedAt === null);
-  const selectedParent = parentId ? taskById.get(parentId) ?? null : null;
+  const selectedParent = parent ?? (parentId ? taskById.get(parentId) ?? null : null);
   const selectedRelated = relatedIds
     .map((id) => taskById.get(id))
     .filter((candidate): candidate is Task => candidate !== undefined);
@@ -231,7 +242,7 @@ export function TaskEditor({
     .filter((candidate): candidate is Task => candidate !== undefined);
   const selectedRelationChips = [
     ...selectedSubIssues.map((issue) => ({ type: "subIssue" as const, issue })),
-    ...(selectedParent ? [{ type: "parent" as const, issue: selectedParent }] : []),
+    ...(!parent && selectedParent ? [{ type: "parent" as const, issue: selectedParent }] : []),
     ...selectedRelated.map((issue) => ({ type: "related" as const, issue })),
   ];
   const selectedParentAncestorIds = useMemo(() => {
@@ -356,8 +367,13 @@ export function TaskEditor({
     };
   }, [title, draftingMode]);
 
+  function manualDraftNotes() {
+    return [title, ...descriptionSegments.flatMap((segment) => segment.type === "text" ? [segment.text] : [])]
+      .map((part) => part.trim()).filter(Boolean).join("\n\n");
+  }
+
   async function fillAiDraft() {
-    if (!draftNotes?.trim() || drafting) return;
+    if (!draftNotes.trim() || drafting) return;
     setDrafting(true);
     setError(null);
     try {
@@ -367,12 +383,13 @@ export function TaskEditor({
         ...createInlineMediaSegments(draft.description, referenceTasks),
         ...current.filter((segment) => segment.type !== "text"),
       ]);
-      setDraftNotes(null);
+      setDraftNotes("");
+      setDraftingMode(false);
       requestAnimationFrame(() => titleRef.current?.focus());
     } catch {
       setError([
-        "起草失败。请确认本机 Codex 已登录后重试。",
-        "Could not draft the issue. Check that you are signed in to Codex and try again.",
+        "AI 起草失败。可以重试，或返回编辑并手动创建。",
+        "AI drafting failed. Try again or return to editing to create the issue manually.",
       ]);
     } finally {
       setDrafting(false);
@@ -408,10 +425,11 @@ export function TaskEditor({
 
     setSaving(true);
     setError(null);
+    setSavedIssue(null);
     try {
       const assigneeTarget = assigneeTargetForActor(assignee, currentUser);
       const descriptionValue = serializeInlineMedia(descriptionSegments).trim();
-      await onSave({
+      const saved = await onSave({
         title: cleanTitle,
         description: descriptionValue,
         status,
@@ -427,9 +445,11 @@ export function TaskEditor({
         runNow: intent === "run",
         relations: { parentId, relatedIds, subIssueIds },
       });
-      if (keepOpen) {
+      if (keepOpen && saved) {
+        setSavedIssue(saved);
         setTitle("");
         setDescriptionSegments(createInlineMediaSegments());
+        setDraftNotes("");
         setSubIssueIds([]);
         setRelationMenu(null);
         setAttachmentError(null);
@@ -468,6 +488,8 @@ export function TaskEditor({
     onCancel({
       title,
       descriptionSegments,
+      draftNotes,
+      draftingMode,
       status,
       priority,
       assignee,
@@ -479,6 +501,11 @@ export function TaskEditor({
       relations: { parentId, relatedIds, subIssueIds },
     });
   }
+
+  const parentLabel = parent
+    ? text(`父议题 ${parent.externalKey ?? parent.identifier} · ${parent.title}`, `Parent ${parent.externalKey ?? parent.identifier} · ${parent.title}`)
+    : null;
+  const scopeLabel = [projectOptions ? null : projectName, parentLabel].filter(Boolean).join(" · ");
 
   return (
     <dialog
@@ -511,8 +538,9 @@ export function TaskEditor({
     >
       <form className="task-form is-creating" onSubmit={handleSubmit} onKeyDown={handleKeyDown}>
         <header className="dialog-header">
-          <div className="dialog-context">
-            <strong id="task-dialog-title">{text("新建议题", "New issue")}</strong>
+          <div className="dialog-context task-editor-context">
+            <strong id="task-dialog-title">{parent ? text("新建子议题", "New sub-issue") : text("新建议题", "New issue")}</strong>
+            {scopeLabel && <span title={scopeLabel}>{scopeLabel}</span>}
           </div>
           <div className="dialog-header-actions">
             {canDraftWithAi && (
@@ -522,10 +550,8 @@ export function TaskEditor({
                 disabled={saving || drafting}
                 onClick={() => {
                   setError(null);
-                  setDraftNotes(draftingMode ? null : [
-                    title,
-                    ...descriptionSegments.flatMap((segment) => segment.type === "text" ? [segment.text] : []),
-                  ].filter(Boolean).join("\n\n").slice(0, 20_000));
+                  if (!draftingMode && !draftNotes) setDraftNotes(manualDraftNotes().slice(0, 20_000));
+                  setDraftingMode(!draftingMode);
                 }}
               >
                 {draftingMode ? text("返回编辑", "Back to editor") : text("AI 起草", "Draft with AI")}
@@ -625,7 +651,13 @@ export function TaskEditor({
                 onOpenChange={(open) => setMenu(open ? "project" : null)}
                 onChange={(value) => {
                   const nextProjectId = value || null;
-                  if (nextProjectId !== projectId) setDevelopmentContext(null);
+                  if (nextProjectId !== projectId) {
+                    setDevelopmentContext(null);
+                    setSelectedLabels([]);
+                    setParentId(null);
+                    setRelatedIds([]);
+                    setSubIssueIds([]);
+                  }
                   onProjectChange?.(nextProjectId);
                 }}
               />
@@ -782,7 +814,7 @@ export function TaskEditor({
                   <button type="button" onClick={() => setMenu("recurrence")}><span><RecurrenceIcon color="currentColor" /></span><strong>{text("设置重复…", "Set recurrence…")}</strong><b><LinearIcon name="chevronRight" /></b></button>
                   <div className="more-popover-divider" />
                   <button className={relationMenu === "subIssue" ? "is-open" : undefined} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={relationMenu === "subIssue"} onClick={() => setRelationMenu("subIssue")}><span><PlusIcon color="currentColor" size={16} /></span><strong>{text("添加子议题", "Add sub-issue")}</strong>{selectedSubIssues.length > 0 && <small>{text(`${selectedSubIssues.length} 个已选`, `${selectedSubIssues.length} selected`)}</small>}<b><LinearIcon name="chevronRight" /></b></button>
-                  <button className={relationMenu === "parent" ? "is-open" : undefined} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={relationMenu === "parent"} onClick={() => setRelationMenu("parent")}><span><PlusIcon color="currentColor" size={16} /></span><strong>{text("添加父议题", "Add parent issue")}</strong>{selectedParent && <small>{selectedParent.externalKey ?? selectedParent.identifier}</small>}<b><LinearIcon name="chevronRight" /></b></button>
+                  {!parent && <button className={relationMenu === "parent" ? "is-open" : undefined} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={relationMenu === "parent"} onClick={() => setRelationMenu("parent")}><span><PlusIcon color="currentColor" size={16} /></span><strong>{text("添加父议题", "Add parent issue")}</strong>{selectedParent && <small>{selectedParent.externalKey ?? selectedParent.identifier}</small>}<b><LinearIcon name="chevronRight" /></b></button>}
                   <button className={relationMenu === "related" ? "is-open" : undefined} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={relationMenu === "related"} onClick={() => setRelationMenu("related")}><span><RelationIcon color="currentColor" size={16} /></span><strong>{text("添加关联议题", "Add related issue")}</strong>{selectedRelated.length > 0 && <small>{text(`${selectedRelated.length} 个已选`, `${selectedRelated.length} selected`)}</small>}<b><LinearIcon name="chevronRight" /></b></button>
                   {relationMenu && (
                     <div className="issue-relation-popover task-create-relation-submenu" aria-label={text("选择关系议题", "Select relation issue")}>
@@ -829,6 +861,17 @@ export function TaskEditor({
               {typeof error === "string" ? error : text(error[0], error[1])}
             </div>
           )}
+          {savedIssue && (
+            <div className="task-editor-receipt" role="status">
+              <span>{text(`已创建 ${savedIssue.identifier}`, `Created ${savedIssue.identifier}`)}</span>
+              <button className="button secondary" type="button" onClick={() => {
+                cancelEditor();
+                onOpenCreatedTask(savedIssue);
+              }}>
+                {text("查看议题", "View issue")}
+              </button>
+            </div>
+          )}
 
           <footer className="dialog-footer">
             <button className="composer-attach-icon" type="button" disabled={saving || draftingMode} onClick={() => attachmentInputRef.current?.click()} aria-label={text("上传附件", "Upload attachments")}>
@@ -840,10 +883,10 @@ export function TaskEditor({
                 <button
                   className="button secondary"
                   type="button"
-                  disabled={saving}
+                  disabled={saving || drafting}
                   onClick={() => {
                     cancelEditor();
-                    onCreateWithAi(selectedParent, status, title.trim());
+                    onCreateWithAi(selectedParent, status, draftingMode ? draftNotes.trim() : manualDraftNotes());
                   }}
                 >
                   {text("和 AI 对话创建", "Create with AI chat")}
@@ -856,6 +899,7 @@ export function TaskEditor({
                   className={`board-setting-switch${createMore ? " is-on" : ""}`}
                   role="switch"
                   aria-checked={createMore}
+                  aria-label={text("创建更多", "Create more")}
                   disabled={saving}
                   onClick={() => setCreateMore((current) => !current)}
                 >
@@ -884,7 +928,7 @@ export function TaskEditor({
               >
                 {saving
                   ? text("正在保存…", "Saving…")
-                  : text("创建议题", "Create issue")}
+                  : parent ? text("创建子议题", "Create sub-issue") : text("创建议题", "Create issue")}
               </button>
             </div>
           </footer>

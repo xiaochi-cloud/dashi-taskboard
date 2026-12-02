@@ -88,6 +88,7 @@ import {
   WorkspaceWritePermissionIcon,
 } from "./SemanticIcons";
 import { TaskboardIcon } from "./TaskboardIcon";
+import "./AiChatPanel.css";
 
 export type AiChatOpenThreadRequest = {
   threadId: string;
@@ -1279,6 +1280,7 @@ export function AiChat({
   const [panelGeometry, setPanelGeometry] = useState<PanelGeometry | null>(
     () => window.innerWidth <= 719 ? null : loadPanelGeometry(),
   );
+  const [panelFullHeight, setPanelFullHeight] = useState(false);
   const [panelResizeEdge, setPanelResizeEdge] = useState<PanelResizeEdge | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const composerEditVersionRef = useRef(0);
@@ -2792,8 +2794,8 @@ export function AiChat({
       {panelOpen && (
         <section
           ref={panelRef}
-          className={`ai-chat-panel${panelResizeEdge ? ` is-resizing-${panelResizeEdge}` : ""}`}
-          style={panelGeometry ?? undefined}
+          className={`ai-chat-panel${panelFullHeight ? " is-full-height" : ""}${panelResizeEdge ? ` is-resizing-${panelResizeEdge}` : ""}`}
+          style={panelFullHeight ? undefined : panelGeometry ?? undefined}
           aria-label={text("Codex AI 对话", "Codex AI chat")}
           data-screen-label={text("Codex AI 对话", "Codex AI chat")}
         >
@@ -2839,6 +2841,17 @@ export function AiChat({
               onClick={beginNewConversation}
             >
               <PlusIcon color="currentColor" size={15} />
+            </button>
+            <button
+              className="ai-chat-panel-size-toggle"
+              type="button"
+              aria-label={panelFullHeight ? text("回到浮窗", "Float chat panel") : text("展开会话面板", "Expand chat panel")}
+              title={panelFullHeight ? text("回到浮窗", "Float chat panel") : text("展开为右侧全高面板", "Expand to full-height panel")}
+              disabled={panelResizeEdge !== null}
+              onClick={() => setPanelFullHeight((current) => !current)}
+            >
+              <LinearIcon name={panelFullHeight ? "panel" : "expand"} />
+              {panelFullHeight ? text("回到浮窗", "Float") : text("展开", "Expand")}
             </button>
             <button
               type="button"

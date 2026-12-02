@@ -174,7 +174,7 @@ interface RelationActions {
 }
 
 interface IssueSubIssuesProps extends RelationActions {
-  onCreateChild: () => void;
+  onCreateChild?: () => void;
 }
 
 export function IssuePicker({
@@ -368,7 +368,7 @@ export function IssueSubIssues({
     <section className="issue-sub-issues" aria-labelledby="sub-issues-heading">
       <header>
         <div>
-          <h2 id="sub-issues-heading">{text("子议题", "Sub-issues")}</h2>
+          <h2 id="sub-issues-heading" tabIndex={-1}>{text("子议题", "Sub-issues")}</h2>
           {subIssues.length > 0 && (
             <span className="sub-issue-summary">
               <span
@@ -381,7 +381,7 @@ export function IssueSubIssues({
           )}
         </div>
         <div className="issue-sub-issue-actions">
-          <button
+          {onCreateChild && <button
             className="issue-relation-add issue-sub-issue-create"
             type="button"
             disabled={savingId !== null}
@@ -389,7 +389,7 @@ export function IssueSubIssues({
           >
             <PlusIcon color="currentColor" size={13} />
             <span>{text("新建子议题", "New sub-issue")}</span>
-          </button>
+          </button>}
           <IssuePicker
             label={text("添加子议题", "Add sub-issue")}
             candidates={candidates}
