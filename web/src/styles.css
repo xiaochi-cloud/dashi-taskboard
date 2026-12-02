@@ -1027,6 +1027,7 @@ kbd {
   -webkit-app-region: no-drag;
 }
 
+.issue-run-trigger,
 .project-automation-trigger {
   display: inline-flex;
   align-items: center;
@@ -1034,6 +1035,7 @@ kbd {
   white-space: nowrap;
 }
 
+.issue-run-trigger:focus-visible,
 .project-automation-trigger:focus-visible {
   outline: 0;
   box-shadow: 0 0 0 2px var(--accent-soft);
@@ -7452,6 +7454,7 @@ kbd {
   gap: 8px;
 }
 
+.issue-run-trigger,
 .project-automation-trigger {
   height: 29px;
   gap: 5px;
@@ -7465,6 +7468,8 @@ kbd {
   font-weight: 500;
 }
 
+.issue-run-trigger:hover,
+.issue-run-trigger:focus-visible,
 .project-automation-trigger:hover,
 .project-automation-trigger:focus-visible {
   border-color: var(--border-strong);
@@ -7481,6 +7486,7 @@ kbd {
   color: var(--text-secondary);
 }
 
+.issue-run-trigger > svg,
 .project-automation-trigger > svg {
   width: 13px;
   height: 13px;

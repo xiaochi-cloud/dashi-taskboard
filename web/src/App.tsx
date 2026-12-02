@@ -3633,6 +3633,21 @@ export function App() {
           <div ref={dragRegionRef} className="workspace-drag-region" aria-hidden="true" />
 
           <div className="header-actions">
+            {detailTask && selectedProject && (
+              <button
+                className="issue-run-trigger no-drag"
+                type="button"
+                disabled={openingThreadTaskId !== null}
+                aria-busy={openingThreadTaskId === detailTask.id}
+                title={text("立即将当前议题交给 Codex", "Send this issue to Codex now")}
+                onClick={() => void openTaskInThread(detailTask)}
+              >
+                <TaskboardIcon name="automationPlay" />
+                <span>{openingThreadTaskId === detailTask.id
+                  ? text("正在提交…", "Sending…")
+                  : text("立即触发", "Run now")}</span>
+              </button>
+            )}
             {selectedProject && (
               <ProjectAutomationMenu
                 automation={selectedProjectAutomation}
@@ -3870,13 +3885,11 @@ export function App() {
                 }).catch((error) => setActionError(errorMessage(error)));
               }
               : undefined}
-            onOpenInThread={openTaskInThread}
             onOpenAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecution(detailAiThread, detailTask.threadBinding)
               : undefined}
             onDispatchComment={localAiChatAvailable ? dispatchTaskComment : undefined}
             onCopy={(text, message) => void copyText(text, message)}
-            openingThread={openingThreadTaskId === detailTask.id}
             onError={setActionError}
           />
         ) : boardView !== "readme"

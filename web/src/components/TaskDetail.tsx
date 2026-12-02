@@ -75,7 +75,6 @@ import {
   EditIcon,
   LabelIcon,
   MoreIcon,
-  NewConversationIcon,
   PriorityIcon,
   ProjectIcon,
   RecurrenceIcon,
@@ -136,11 +135,9 @@ interface TaskDetailProps {
   onOpenThread: (binding: CodexThreadBinding) => void;
   onOpenLegacyLocalThread: (threadId: string) => void;
   onPreviewCommentConversation?: (commentId: string) => void;
-  onOpenInThread: (task: Task) => void;
   onOpenAiRun?: () => void;
   onDispatchComment?: (task: Task, comment: Comment) => void;
   onCopy: (text: string, announcement: string) => void;
-  openingThread: boolean;
   onError: (message: TaskDetailError | null) => void;
 }
 
@@ -423,11 +420,9 @@ export function TaskDetail({
   onOpenThread,
   onOpenLegacyLocalThread,
   onPreviewCommentConversation,
-  onOpenInThread,
   onOpenAiRun,
   onDispatchComment,
   onCopy,
-  openingThread,
   onError,
 }: TaskDetailProps) {
   const { language, locale, text } = useTaskboardI18n();
@@ -1697,17 +1692,6 @@ export function TaskDetail({
 
           <aside className="issue-properties" aria-label={text("议题属性", "Issue properties")}>
             <div className="detail-primary-actions">
-              <button
-                className="detail-open-thread-action"
-                type="button"
-                disabled={openingThread}
-                onClick={() => onOpenInThread(currentTask)}
-              >
-                <NewConversationIcon color="currentColor" />
-                <span>{openingThread
-                  ? text("正在提交…", "Sending…")
-                  : text("交给 Codex", "Send to Codex")}</span>
-              </button>
               {onOpenAiRun && (
                 <button className="detail-open-thread-action" type="button" onClick={onOpenAiRun}>
                   {text("在 Codex 中查看", "View in Codex")}
