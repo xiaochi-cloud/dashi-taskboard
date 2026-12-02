@@ -3727,6 +3727,11 @@ kbd {
   gap: 8px;
 }
 
+.composer-footer > div:last-child {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .composer-footer-leading {
   min-width: 0;
 }
@@ -3738,6 +3743,16 @@ kbd {
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 500;
+}
+
+.comment-dispatch-select {
+  max-width: 100%;
+  border: var(--border-hairline) solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-primary);
+  padding: 3px 4px;
+  font: inherit;
 }
 
 .comment-status-action .board-setting-switch {

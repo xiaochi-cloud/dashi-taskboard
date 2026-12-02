@@ -105,6 +105,7 @@ import copyLinkIcon from "../assets/figma-taskboard/copy-link.svg";
 import { DescriptionDocument } from "./DescriptionDocument";
 
 type TaskDetailError = string | readonly [string, string];
+export type CodexRunDestination = "codex" | "popup";
 
 interface TaskDetailProps {
   task: Task;
@@ -138,7 +139,7 @@ interface TaskDetailProps {
   onOpenLegacyLocalThread: (threadId: string) => void;
   onPreviewCommentConversation?: (commentId: string) => void;
   onOpenAiRun?: () => void;
-  onDispatchComment?: (task: Task, comment: Comment) => void;
+  onDispatchComment?: (task: Task, comment: Comment, destination: CodexRunDestination) => void;
   onCopy: (text: string, announcement: string) => void;
   onError: (message: TaskDetailError | null) => void;
 }
@@ -461,7 +462,7 @@ export function TaskDetail({
     ),
   );
   const [changeStatusToTodo, setChangeStatusToTodo] = useState(false);
-  const [sendCommentToCodex, setSendCommentToCodex] = useState(true);
+  const [commentDestination, setCommentDestination] = useState<CodexRunDestination | "save">("popup");
   const canDispatchComment = Boolean(onDispatchComment)
     && (changeStatusToTodo || !["backlog", "done", "canceled"].includes(currentTask.status));
   const [submitting, setSubmitting] = useState(false);
@@ -920,7 +921,9 @@ export function TaskDetail({
         relationAnchor = saved;
         setChangeStatusToTodo(false);
       }
-      if (canDispatchComment && sendCommentToCodex) onDispatchComment?.(relationAnchor, nextComment);
+      if (canDispatchComment && commentDestination !== "save") {
+        onDispatchComment?.(relationAnchor, nextComment, commentDestination);
+      }
       const savedWithRelations = await addMentionRelations(relationAnchor, commentSegments);
       setCurrentTask(savedWithRelations);
       requestAnimationFrame(() => composerRef.current?.focus());
@@ -1653,14 +1656,17 @@ export function TaskDetail({
                   <div>
                     {canDispatchComment && (
                       <label className="comment-status-action">
-                        <input
-                          type="checkbox"
-                          aria-label={text("同时交给 Codex", "Also send to Codex")}
-                          checked={sendCommentToCodex}
+                        <span>{text("发送后", "After sending")}</span>
+                        <select
+                          className="comment-dispatch-select"
+                          value={commentDestination}
                           disabled={submitting}
-                          onChange={(event) => setSendCommentToCodex(event.target.checked)}
-                        />
-                        {text("同时交给 Codex", "Also send to Codex")}
+                          onChange={(event) => setCommentDestination(event.target.value as CodexRunDestination | "save")}
+                        >
+                          <option value="popup">{text("在右下角打开", "Open in Taskboard popup")}</option>
+                          <option value="codex">{text("在 Codex 中打开", "Open in Codex")}</option>
+                          <option value="save">{text("仅保存评论", "Save comment only")}</option>
+                        </select>
                       </label>
                     )}
                     {currentTask.status !== "todo" && <div className="comment-status-action">

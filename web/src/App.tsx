@@ -85,7 +85,7 @@ import {
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
 import { TaskboardIcon } from "./components/TaskboardIcon";
 import { TaskContextMenu } from "./components/TaskContextMenu";
-import { TaskDetail } from "./components/TaskDetail";
+import { TaskDetail, type CodexRunDestination } from "./components/TaskDetail";
 import {
   TaskEditor,
   type NewTaskCreateOptions,
@@ -3095,25 +3095,27 @@ export function App() {
       openThread({ threadId, codexProjectKind, codexProjectId, codexHostId, workspacePath });
       return;
     }
+    openAiExecutionInPopup(thread);
+  }
+
+  function openAiExecutionInPopup(thread: AiChatThread) {
     aiOpenThreadRequestSequenceRef.current += 1;
     setAiOpenThreadRequest({ threadId: thread.id, requestId: aiOpenThreadRequestSequenceRef.current });
   }
 
-  async function dispatchStandaloneIssue(task: Task) {
+  async function dispatchLocalIssue(task: Task, destination: CodexRunDestination) {
     const { thread } = await dispatchIssueToCodex(task.id);
     if (isAllProjects) openTaskDetail(task);
     setDispatchedAiThread(thread);
-    openAiExecution(thread, task.threadBinding);
+    if (destination === "popup") openAiExecutionInPopup(thread);
+    else openAiExecution(thread, task.threadBinding);
   }
 
-  function dispatchTaskComment(task: Task, comment: { id: string }) {
+  function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
     void dispatchIssueToCodex(task.id, comment.id).then(({ thread }) => {
       setDispatchedAiThread(thread);
-      aiOpenThreadRequestSequenceRef.current += 1;
-      setAiOpenThreadRequest({
-        threadId: thread.id,
-        requestId: aiOpenThreadRequestSequenceRef.current,
-      });
+      if (destination === "popup") openAiExecutionInPopup(thread);
+      else openAiExecution(thread, task.threadBinding);
       showToast(text("评论已交给 Codex。", "Comment sent to Codex."));
     }, (error) => {
       const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
@@ -3127,7 +3129,7 @@ export function App() {
         `Comment saved. Sending it to Codex failed. ${reason}`,
       ), {
         label: text("重试", "Retry"),
-        run: () => dispatchTaskComment(task, comment),
+        run: () => dispatchTaskComment(task, comment, destination),
       });
     });
   }
@@ -3165,7 +3167,7 @@ export function App() {
     return liveProject ? baseIdentity : null;
   }
 
-  async function openTaskInThread(task: Task) {
+  async function openTaskInThread(task: Task, destination: CodexRunDestination = "codex") {
     if (openingThreadTaskId) return;
     const standalone = !embedded || window.parent === window;
     const projectless = task.projectId === GLOBAL_PROJECT_ID;
@@ -3208,7 +3210,7 @@ export function App() {
       ));
       return;
     }
-    if (standalone && codexProjectContext?.codexProjectKind === "remote") {
+    if (standalone && destination === "codex" && codexProjectContext?.codexProjectKind === "remote") {
       setActionError(text(
         "请在 Codex App 中打开该 SSH 远程项目的新对话。",
         "Open the new SSH remote project conversation in the Codex app.",
@@ -3219,8 +3221,8 @@ export function App() {
     setActionError(null);
     let sentToHost = false;
     try {
-      if (standalone && localAiChatAvailable) {
-        await dispatchStandaloneIssue(task);
+      if (localAiChatAvailable && (standalone || destination === "popup")) {
+        await dispatchLocalIssue(task, destination);
         return;
       }
       const baseWorkspacePath = codexProjectContext?.workspacePath
@@ -3684,14 +3686,27 @@ export function App() {
                 type="button"
                 disabled={openingThreadTaskId !== null}
                 aria-busy={openingThreadTaskId === detailTask.id}
-                title={text("立即将当前议题交给 Codex", "Send this issue to Codex now")}
+                title={text("立即触发并在 Codex 中打开", "Run now and open in Codex")}
                 onClick={() => void openTaskInThread(detailTask)}
               >
                 <TaskboardIcon name="automationPlay" />
-                <span>{openingThreadTaskId === detailTask.id
-                  ? text("正在提交…", "Sending…")
-                  : text("立即触发", "Run now")}</span>
+                <span>{text("在 Codex 中触发", "Run in Codex")}</span>
               </button>
+            )}
+            {detailTask && selectedProject && localAiChatAvailable
+              && (detailTask.threadBinding?.codexProjectKind === "remote"
+                || (projectCodexIdentities[detailTask.projectId]?.codexProjectKind !== "remote"
+                  && codexProjectContextForTaskProject(detailTask.projectId)?.codexProjectKind !== "remote")) && (
+                <button
+                  className="issue-run-trigger no-drag"
+                  type="button"
+                  disabled={openingThreadTaskId !== null}
+                  aria-busy={openingThreadTaskId === detailTask.id}
+                  onClick={() => void openTaskInThread(detailTask, "popup")}
+                >
+                  <TaskboardIcon name="automationPlay" />
+                  <span>{text("在右下角触发", "Run in Taskboard popup")}</span>
+                </button>
             )}
             {selectedProject && (
               <ProjectAutomationMenu

@@ -327,8 +327,8 @@ export class AiChatService {
           throw new ApiError(409, "THREAD_BUSY", "The issue has a running Codex turn");
         }
         const prompt = buildCodexPrompt(thread, { message }, this.manageTaskboardSkillPath);
-        // Bound local feedback must use the desktop host that owns the conversation.
-        const useNativeLocalThread = isCommentDispatch && Boolean(codexThreadId)
+        // Bound local runs must use the desktop host that owns the conversation.
+        const useNativeLocalThread = Boolean(codexThreadId)
           && !target && this.hasCodexHostBridge;
         const { appServer } = useNativeLocalThread
           ? this.#runtimeForHost(binding?.codexHostId ?? "local")
