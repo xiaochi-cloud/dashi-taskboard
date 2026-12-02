@@ -1027,6 +1027,48 @@ kbd {
   -webkit-app-region: no-drag;
 }
 
+.dispatch-model-panel {
+  position: fixed;
+  inset: 52px 12px auto auto;
+  margin: 0;
+  width: min(288px, calc(100% - 24px));
+  padding: 14px;
+  border: var(--border-hairline) solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.dispatch-model-panel label {
+  display: block;
+  font-weight: 600;
+}
+
+.dispatch-model-panel select {
+  width: 100%;
+  min-height: 32px;
+  margin-top: 8px;
+  color: inherit;
+  background: var(--surface-raised);
+  border: var(--border-hairline) solid var(--border-strong);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.dispatch-model-panel p {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.dispatch-model-settings .project-automation-trigger {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .project-automation-trigger {
   display: inline-flex;
   align-items: center;

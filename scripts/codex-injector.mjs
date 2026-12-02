@@ -2339,6 +2339,34 @@ async function startTaskConversationViaCdp(cdp, executionContextId, request) {
     targetRoot,
     title,
   } = request;
+  if (request.model) {
+    const call = (method, params) => requestCodexAppServerViaCdp(
+      cdp, executionContextId, codexHostId, method, params,
+    );
+    const started = await call("thread/start", {
+      model: request.model,
+      ...(!projectless ? {
+        cwd: targetRoot,
+        runtimeWorkspaceRoots: [targetRoot],
+        projectId: request.codexProjectId,
+      } : {}),
+    });
+    const threadId = started?.thread?.id;
+    if (!threadId) throw new Error("Codex did not provide a task conversation ID");
+    try {
+      if (started.model !== request.model) throw new Error(`Codex could not use model ${request.model}`);
+      const turn = await call("turn/start", {
+        threadId,
+        input: [{ type: "text", text: instruction }],
+      });
+      if (!turn?.turn?.id) throw new Error("Codex did not provide a task turn ID");
+      await call("thread/name/set", { threadId, name: title });
+    } catch (error) {
+      error.threadId = threadId;
+      throw error;
+    }
+    return { threadId };
+  }
   const normalizeWorkspaceRoot = (value) => {
     const root = String(value || "").trim();
     if (!root) return "";
