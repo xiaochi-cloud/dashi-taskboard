@@ -1,0 +1,38 @@
+.ai-chat-panel-header > .ai-chat-panel-size-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+@media (min-width: 720px) {
+  .ai-chat-panel.is-full-height {
+    inset: 0 0 0 auto;
+    width: min(960px, 100%);
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    border-width: 0 0 0 var(--border-hairline);
+    border-radius: 0;
+  }
+
+  .ai-chat-panel.is-full-height .ai-chat-resize-handle {
+    display: none;
+  }
+}
+
+@media (max-width: 719px) {
+  .ai-chat-root .ai-chat-panel {
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .ai-chat-panel-header > .ai-chat-panel-size-toggle {
+    display: none;
+  }
+}

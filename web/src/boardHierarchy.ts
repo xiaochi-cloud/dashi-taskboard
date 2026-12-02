@@ -10,6 +10,10 @@ export interface BoardIssue {
   awaitingReview: number;
 }
 
+export function displayedIssueStatus(issues: ReadonlyMap<string, BoardIssue>, task: Task) {
+  return issues.get(task.id)?.status ?? task.status;
+}
+
 export function buildBoardHierarchy(tasks: Task[], referenceTasks: Task[]) {
   const activeIds = new Set(tasks.map((task) => task.id));
   const childrenByParent = new Map<string, Task[]>();
@@ -36,12 +40,11 @@ export function buildBoardHierarchy(tasks: Task[], referenceTasks: Task[]) {
       + (child.children.length ? child.awaitingReview : Number(child.status === "in_review")), 0);
     const isRoot = !activeIds.has(task.relations.parent?.id ?? "");
     let status = task.status;
-    if (total > 0 && status !== "canceled") {
+    if (total > 0 && status !== "canceled" && status !== "blocked") {
       if (completed === total) status = status === "done" || !isRoot ? "done" : "in_review";
-      else if (status !== "blocked" && (
-        !["backlog", "todo"].includes(status)
+      else if (!["backlog", "todo"].includes(status)
         || effectiveChildren.some((child) => !["backlog", "todo"].includes(child.status))
-      )) status = "in_progress";
+      ) status = "in_progress";
     }
     const issue = { task, children, ancestors, status, total, completed, awaitingReview };
     issues.set(task.id, issue);

@@ -1,5 +1,6 @@
 const memoryStorage = new Map<string, string>();
 export const PROJECT_BOARD_DISPLAY_SETTINGS_KEY_PREFIX = "taskboard.project-board-display-settings.v3.";
+export const DISPATCH_MODEL_STORAGE_KEY = "taskboard.dispatch-model";
 const RETRY_DELAY_MS = 250;
 const MAX_RETRY_DELAY_MS = 5_000;
 let localStorageBackend: Storage | null = null;
@@ -11,16 +12,20 @@ function isProjectBoardDisplaySettingsKey(key: string) {
   return key.startsWith(PROJECT_BOARD_DISPLAY_SETTINGS_KEY_PREFIX);
 }
 
+function isServerStoredKey(key: string) {
+  return key === DISPATCH_MODEL_STORAGE_KEY || isProjectBoardDisplaySettingsKey(key);
+}
+
 async function readServerStorage() {
   const response = await fetch(new URL("api/client-storage", document.baseURI));
   if (!response.ok) throw new Error(`Taskboard storage returned ${response.status}`);
   const payload = await response.json() as { entries: Record<string, string> };
   if (localStorageBackend) {
     for (const key of memoryStorage.keys()) {
-      if (isProjectBoardDisplaySettingsKey(key)) memoryStorage.delete(key);
+      if (isServerStoredKey(key)) memoryStorage.delete(key);
     }
     for (const [key, value] of Object.entries(payload.entries)) {
-      if (isProjectBoardDisplaySettingsKey(key)) memoryStorage.set(key, value);
+      if (isServerStoredKey(key)) memoryStorage.set(key, value);
     }
     return;
   }
@@ -85,11 +90,11 @@ export function projectBoardDisplaySettingsStorageEntries() {
 
 export const taskboardStorage: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
   getItem(key) {
-    if (isProjectBoardDisplaySettingsKey(key)) return memoryStorage.get(key) ?? null;
+    if (isServerStoredKey(key)) return memoryStorage.get(key) ?? null;
     return localStorageBackend?.getItem(key) ?? memoryStorage.get(key) ?? null;
   },
   setItem(key, value) {
-    if (isProjectBoardDisplaySettingsKey(key)) {
+    if (isServerStoredKey(key)) {
       memoryStorage.set(key, value);
       persist(key, value);
       return;
@@ -102,7 +107,7 @@ export const taskboardStorage: Pick<Storage, "getItem" | "setItem" | "removeItem
     if (serverBacked) persist(key, value);
   },
   removeItem(key) {
-    if (isProjectBoardDisplaySettingsKey(key)) {
+    if (isServerStoredKey(key)) {
       memoryStorage.delete(key);
       persist(key, null);
       return;

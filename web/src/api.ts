@@ -16,6 +16,7 @@ import type {
   ComposerTurnInput,
   CodexProjectIdentity,
   CodexThreadBinding,
+  CreatedTaskPlan,
   DevelopmentScan,
   HostContext,
   IssueRelationOrigin,
@@ -29,6 +30,8 @@ import type {
   TaskChangeActivity,
   TaskboardMetadata,
   TaskDraft,
+  TaskPlan,
+  TaskPlanDraft,
   TaskStatus,
 } from "./types";
 
@@ -224,6 +227,30 @@ export async function requestIssueDraft(notes: string) {
   return draft;
 }
 
+export function requestTaskPlan(input: {
+  projectId: string;
+  goalId?: string;
+  notes: string;
+  includeProjectDocs: boolean;
+  plan?: TaskPlan;
+  instruction?: string;
+}, signal?: AbortSignal): Promise<TaskPlanDraft> {
+  return request("/api/local/ai/task-plan", { method: "POST", body: JSON.stringify(input), signal });
+}
+
+export function createTaskPlan(input: {
+  projectId: string;
+  goalId?: string;
+  goalVersion: number | null;
+  projectDocsVersion: number | null;
+  notes: string;
+  plan: TaskPlan;
+  start: boolean;
+  language: string;
+}): Promise<CreatedTaskPlan> {
+  return request("/api/local/ai/task-plan/create", { method: "POST", body: JSON.stringify(input) });
+}
+
 export async function getTaskboardRevision(
   since: number,
   signal?: AbortSignal,
@@ -326,10 +353,11 @@ export async function dispatchIssueToCodex(
   taskId: string,
   commentId?: string,
   resumeThreadId?: string,
+  settings?: { model?: string; reasoningEffort?: string },
 ): Promise<{ thread: AiChatThread; run: AiChatRun }> {
   return request(`/api/local/ai/issues/${encodeURIComponent(taskId)}/dispatch`, {
     method: "POST",
-    body: JSON.stringify({ commentId, resumeThreadId }),
+    body: JSON.stringify({ commentId, resumeThreadId, ...settings }),
   });
 }
 

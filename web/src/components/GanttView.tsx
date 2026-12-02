@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Gantt, type GanttStatic, type Task as GanttTask } from "dhtmlx-gantt";
 import "../vendor/dhtmlxgantt.css";
+import { displayedIssueStatus, type BoardIssue } from "../boardHierarchy";
 import type { Task, TaskDraft } from "../types";
 import type { TaskCardPresentation } from "../taskConversations";
 import { useTaskboardI18n } from "../i18n";
@@ -31,6 +32,7 @@ interface TaskboardGanttTask extends GanttTask {
 }
 
 interface GanttViewProps {
+  hierarchy: ReadonlyMap<string, BoardIssue>;
   tasks: Task[];
   presentations: Record<string, TaskCardPresentation>;
   hasActiveFilters: boolean;
@@ -77,10 +79,10 @@ function ganttDate(value: Date, locale: string, includeYear = false) {
   }).format(value);
 }
 
-function taskProgress(task: Task, presentation: TaskCardPresentation | undefined) {
+function taskProgress(status: Task["status"], presentation: TaskCardPresentation | undefined) {
   const processing = presentation?.processing;
   if (processing?.total) return Math.min(1, (processing.completed ?? 0) / processing.total);
-  if (task.status === "in_review" || task.status === "done") return 1;
+  if (status === "in_review" || status === "done") return 1;
   return 0;
 }
 
@@ -106,7 +108,7 @@ function dateCellClass(date: Date) {
   return classes.join(" ");
 }
 
-export function GanttView({ tasks, presentations, hasActiveFilters, zoom, hideCompleted, todayRequest, onOpenTask, onUpdate }: GanttViewProps) {
+export function GanttView({ tasks, hierarchy, presentations, hasActiveFilters, zoom, hideCompleted, todayRequest, onOpenTask, onUpdate }: GanttViewProps) {
   const { language, locale, text } = useTaskboardI18n();
   const i18nRef = useRef({ language, locale, text });
   const containerRef = useRef<HTMLDivElement>(null);
@@ -126,8 +128,8 @@ export function GanttView({ tasks, presentations, hasActiveFilters, zoom, hideCo
   i18nRef.current = { language, locale, text };
 
   const visibleTasks = useMemo(
-    () => hideCompleted ? tasks.filter((task) => task.status !== "done" && task.status !== "canceled") : tasks,
-    [hideCompleted, tasks],
+    () => hideCompleted ? tasks.filter((task) => !["done", "canceled"].includes(displayedIssueStatus(hierarchy, task))) : tasks,
+    [hideCompleted, hierarchy, tasks],
   );
   useEffect(() => {
     const container = containerRef.current;
@@ -381,10 +383,10 @@ export function GanttView({ tasks, presentations, hasActiveFilters, zoom, hideCo
       const groupId = `gantt-group-${group.id}`;
       const groupLabel = i18nRef.current.text(group.chineseLabel, group.englishLabel);
       const groupTasks = visibleTasks
-        .filter((task) => group.statuses.includes(task.status))
+        .filter((task) => group.statuses.includes(displayedIssueStatus(hierarchy, task)))
         .sort((left, right) => Number(Boolean(right.startDate && right.dueDate)) - Number(Boolean(left.startDate && left.dueDate)));
       if (!groupTasks.length) continue;
-      const progress = groupTasks.reduce((sum, task) => sum + taskProgress(task, presentations[task.id]), 0) / groupTasks.length;
+      const progress = groupTasks.reduce((sum, task) => sum + taskProgress(displayedIssueStatus(hierarchy, task), presentations[task.id]), 0) / groupTasks.length;
       data.push({
         id: groupId,
         text: groupLabel,
@@ -408,7 +410,8 @@ export function GanttView({ tasks, presentations, hasActiveFilters, zoom, hideCo
 
       for (const task of groupTasks) {
         const isScheduled = Boolean(task.startDate && task.dueDate);
-        const itemProgress = taskProgress(task, presentations[task.id]);
+        const status = displayedIssueStatus(hierarchy, task);
+        const itemProgress = taskProgress(status, presentations[task.id]);
         data.push({
           id: task.id,
           parent: groupId,
@@ -420,7 +423,7 @@ export function GanttView({ tasks, presentations, hasActiveFilters, zoom, hideCo
             end_date: addDays(localDate(task.dueDate!), 1),
           } : { unscheduled: true }),
           progress: itemProgress,
-          taskboardStatus: task.status,
+          taskboardStatus: status,
           taskboardTitle: task.title,
           taskboardUnread: presentations[task.id]?.unread ?? false,
           taskboardAssigneeType: task.assignee.type,
@@ -469,7 +472,7 @@ export function GanttView({ tasks, presentations, hasActiveFilters, zoom, hideCo
     }
     if (restoredViewport) pendingDetailViewport = null;
     hasParsedDataRef.current = true;
-  }, [presentations, visibleTasks]);
+  }, [hierarchy, presentations, visibleTasks]);
 
   useEffect(() => {
     ganttRef.current?.ext.zoom.setLevel(zoom);

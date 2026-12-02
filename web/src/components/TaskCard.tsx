@@ -25,7 +25,6 @@ import type { BoardIssue } from "../boardHierarchy";
 import { LabelPicker } from "./LabelPicker";
 import { TaskPropertyPicker } from "./TaskPropertyPicker";
 import { TaskConversationMenu } from "./TaskConversationMenu";
-import completeIcon from "../assets/figma-taskboard/card-complete.svg";
 import processingAnimation from "../assets/figma-taskboard/loading-16.svg";
 
 interface TaskCardProps {
@@ -48,9 +47,9 @@ interface TaskCardProps {
   onCreateLabel: (label: string) => Promise<void>;
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
-  onComplete?: (task: Task) => Promise<void>;
   onClaim?: (task: Task) => Promise<boolean>;
   onDispatch?: (task: Task) => Promise<void>;
+  onRecover?: (task: Task) => Promise<void>;
   dispatchPending?: boolean;
   dispatching?: boolean;
   onContextMenu: (task: Task, position: { x: number; y: number }) => void;
@@ -434,9 +433,9 @@ export function TaskCard({
   onCreateLabel,
   onEdit,
   onUpdate,
-  onComplete,
   onClaim,
   onDispatch,
+  onRecover,
   dispatchPending,
   dispatching,
   onContextMenu,
@@ -458,7 +457,8 @@ export function TaskCard({
     name: task.creatorName,
     avatarUrl: task.creatorAvatarUrl,
   };
-  const processingCard = task.status === "in_progress";
+  const processingCard = boardStatus === "in_progress"
+    || (boardStatus === "todo" && presentation.processing.running);
   const supportsConversation = task.status === "in_progress"
     || task.status === "in_review"
     || task.status === "blocked"
@@ -488,10 +488,7 @@ export function TaskCard({
   return (
     <article
       className={`task-card task-card-${variant} status-${boardStatus}${processingCard ? " is-processing-card" : ""}${processingCard && presentation.processing.running ? " is-running-card" : ""}${image ? " has-media" : ""}${presentation.unread ? " is-unread" : ""}${isDragging ? " is-dragging" : ""}${dragShift ? " is-drag-shifted" : ""}${isMoving ? " is-moving" : ""}${isSettling ? " is-settling" : ""}${isContextMenuOpen ? " is-context-open" : ""}${propertyMenu ? " is-property-menu-open" : ""}`}
-      style={{
-        viewTransitionName: boardStatus === "in_review" ? `review-task-${task.id}` : "none",
-        ...(dragShift ? { transform: `translate3d(0, ${dragShift}px, 0)` } : {}),
-      }}
+      style={dragShift ? { transform: `translate3d(0, ${dragShift}px, 0)` } : undefined}
       draggable={!isMoving && !grouped}
       aria-labelledby={`task-${task.id}-title`}
       data-task-id={task.id}
@@ -521,26 +518,14 @@ export function TaskCard({
           <span className="task-identifier">ID: {displayIdentifier}</span>
         </span>
         {presentation.unread && <span className="task-unread-dot" aria-label={text("有未读更新", "Unread updates")} />}
-        {boardStatus === "in_review" && !grouped && onComplete && (
+        {boardStatus === "in_review" && !grouped && (
           <button
             className="task-card-complete"
             type="button"
-            disabled={completionPending}
-            aria-label={text(`完成 ${displayIdentifier}`, `Complete ${displayIdentifier}`)}
-            title={text("完成", "Complete")}
-            onClick={(event) => {
-              event.stopPropagation();
-              const card = event.currentTarget.closest<HTMLElement>(".task-card")!;
-              card.style.viewTransitionName = "completing-task";
-              const transition = document.startViewTransition(() => onComplete(task));
-              void transition.finished.then(
-                () => { card.style.viewTransitionName = `review-task-${task.id}`; },
-                () => { card.style.viewTransitionName = `review-task-${task.id}`; },
-              );
-            }}
+            aria-label={text(`查看交付 ${displayIdentifier}`, `View delivery for ${displayIdentifier}`)}
+            onClick={() => onEdit(task)}
           >
-            <img src={completeIcon} alt="" aria-hidden="true" />
-            <span>{text("确认完成", "Confirm")}</span>
+            <span>{text("查看交付", "View delivery")}</span>
           </button>
         )}
         {variant === "sidebar" && (
@@ -560,16 +545,16 @@ export function TaskCard({
 
       <h3 id={`task-${task.id}-title`}>{task.title}</h3>
 
-      {task.status === "todo" && boardStatus === "todo" && (onClaim || onDispatch) && (
+      {task.status === "todo" && boardStatus === "todo" && !processingCard && (onClaim || onDispatch) && (
         <div className="task-card-claim-actions">
           {onClaim && (
             <button
               className="issue-run-trigger"
               type="button"
-              disabled={completionPending || dispatching}
+              disabled={completionPending || dispatchPending}
               onClick={() => void onClaim(task)}
             >
-              {text("认领", "Claim")}
+              {text("认领给我", "Claim for myself")}
             </button>
           )}
           {onDispatch && (
@@ -580,7 +565,7 @@ export function TaskCard({
               aria-busy={dispatching}
               onClick={() => void onDispatch(task)}
             >
-              {dispatching ? text("调度中…", "Starting…") : text("调度 AI", "Run with AI")}
+              {dispatching ? text("启动中…", "Starting…") : text("交给 Codex", "Run with Codex")}
             </button>
           )}
         </div>
@@ -606,9 +591,14 @@ export function TaskCard({
               <progress max={issue.total} value={issue.completed} aria-label={text("执行项完成进度", "Action item progress")} />
             </div>
           )}
-          {grouped && boardStatus === "in_review" && onComplete && (
-            <button className="board-issue-accept" type="button" disabled={completionPending} onClick={() => void onComplete(task)}>
-              {text("确认目标完成", "Confirm goal complete")}
+          {grouped && boardStatus === "in_review" && (
+            <button
+              className="board-issue-accept"
+              type="button"
+              aria-label={text(`查看目标交付 ${displayIdentifier}`, `View goal delivery for ${displayIdentifier}`)}
+              onClick={() => onEdit(task)}
+            >
+              {text("查看目标交付", "View goal delivery")}
             </button>
           )}
         </div>
@@ -692,6 +682,20 @@ export function TaskCard({
             agentWork={task.assignee.type === "agent" || presentation.conversations.length > 0}
             onOpenConversation={onOpenConversation}
           />
+          {onRecover && (
+            <div className="task-card-claim-actions">
+              <button
+                className="issue-run-trigger"
+                type="button"
+                disabled={dispatchPending}
+                aria-busy={dispatching}
+                title={text("从原 Codex 会话继续", "Continue the original Codex conversation")}
+                onClick={() => void onRecover(task)}
+              >
+                {dispatching ? text("恢复中…", "Resuming…") : text("继续原会话", "Resume original conversation")}
+              </button>
+            </div>
+          )}
         </>
       )}
       {showCreatedAt && (

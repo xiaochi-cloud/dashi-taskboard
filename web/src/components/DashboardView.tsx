@@ -5,6 +5,7 @@ import dueDoneIcon from "../assets/figma-taskboard/dashboard-due-done.svg";
 import dueEditIcon from "../assets/figma-taskboard/dashboard-due-edit.svg";
 import processingAnimation from "../assets/figma-taskboard/loading-16.svg";
 import { getProjectSummary } from "../api";
+import { displayedIssueStatus, type BoardIssue } from "../boardHierarchy";
 import { taskPriorityLabel, taskStatusLabel, useTaskboardI18n } from "../i18n";
 import { labelPresentation } from "../labels";
 import { actorKey } from "../actors";
@@ -14,14 +15,22 @@ import type {
 } from "../taskConversations";
 import type { ActorIdentity, ProjectSummary, Task } from "../types";
 import { ActorAvatar } from "./ActorAvatar";
-import { PriorityIcon } from "./SemanticIcons";
+import { PriorityIcon, StatusIcon } from "./SemanticIcons";
 import { TaskConversationMenu } from "./TaskConversationMenu";
+
+export type DashboardQueue = "review" | "resume" | "blocked" | "overdue" | "claim";
 
 interface DashboardViewProps {
   projectId: string;
   projectCreatedAt: string | null;
   isAllProjects: boolean;
   tasks: Task[];
+  hierarchy: ReadonlyMap<string, BoardIssue>;
+  projectNames?: Record<string, string>;
+  queue?: DashboardQueue;
+  onQueueChange: (queue: DashboardQueue) => void;
+  recoverableTaskIds: ReadonlySet<string>;
+  canClaimTask: (task: Task) => boolean;
   presentations: Record<string, TaskCardPresentation>;
   currentUser: ActorIdentity;
   animateSummary: boolean;
@@ -43,7 +52,6 @@ const LABEL_COLORS = [
 ];
 
 const DAY_MS = 86_400_000;
-const WEEK_MS = 7 * DAY_MS;
 const STARTED_STATUSES = new Set<Task["status"]>([
   "in_progress",
   "in_review",
@@ -58,52 +66,8 @@ interface ProgressPoint {
   completions: number;
 }
 
-interface ProgressForecast {
-  optimisticAt: number;
-  conservativeAt: number;
-}
-
-interface ProjectCompletion {
-  parentCount: number;
-  completedParents: number;
-  percentage: number;
-}
-
-function calculateProjectCompletion(tasks: Task[]): ProjectCompletion {
-  const activeTasks = tasks.filter((task) => task.status !== "canceled");
-  const taskById = new Map(activeTasks.map((task) => [task.id, task]));
-  const parents = activeTasks.filter((task) => (
-    task.relations.parent === null
-  ));
-
-  if (parents.length === 0) {
-    return { parentCount: 0, completedParents: 0, percentage: 0 };
-  }
-
-  const completedParents = parents.filter((task) => task.status === "done").length;
-  const childContribution = parents.reduce((total, parent) => {
-    if (parent.status === "done") return total;
-    const children = parent.relations.subIssues
-      .map((child) => taskById.get(child.id))
-      .filter((child): child is Task => Boolean(child));
-    if (children.length === 0) return total;
-    return total + children.filter((child) => child.status === "done").length / children.length;
-  }, 0);
-  const parentCount = parents.length;
-  const completion = (completedParents + childContribution) / parentCount;
-
-  return {
-    parentCount,
-    completedParents,
-    percentage: Math.round(completion * 100),
-  };
-}
-
-function chartDate(value: number, locale: string, referenceValue?: number) {
-  const includeYear = referenceValue !== undefined
-    && new Date(value).getFullYear() !== new Date(referenceValue).getFullYear();
+function chartDate(value: number, locale: string) {
   return new Intl.DateTimeFormat(locale, {
-    year: includeYear ? "numeric" : undefined,
     month: "short",
     day: "numeric",
   }).format(value);
@@ -119,7 +83,6 @@ function taskStartValue(task: Task) {
 function buildProgressData(tasks: Task[], todayValue: number, projectCreatedAt: string | null) {
   const scopeTasks = tasks.filter((task) => task.status !== "canceled");
   const completedTasks = scopeTasks.filter((task) => task.status === "done");
-  const activeStartedTasks = scopeTasks.filter((task) => STARTED_STATUSES.has(task.status));
   const startedTasks = scopeTasks.filter((task) => (
     task.status === "done" || STARTED_STATUSES.has(task.status)
   ));
@@ -127,9 +90,9 @@ function buildProgressData(tasks: Task[], todayValue: number, projectCreatedAt: 
     ? new Date(projectCreatedAt).getTime()
     : todayValue;
   const historyStart = Math.min(projectStart, todayValue);
-  const interval = (todayValue - historyStart) / 12;
+  const interval = (Date.now() - historyStart) / 12;
   const points = Array.from({ length: 13 }, (_, index): ProgressPoint => {
-    const timestamp = index === 12 ? todayValue : historyStart + interval * index;
+    const timestamp = historyStart + interval * index;
     const previousTimestamp = index === 0 ? historyStart - 1 : historyStart + interval * (index - 1);
     return {
       timestamp,
@@ -150,37 +113,11 @@ function buildProgressData(tasks: Task[], todayValue: number, projectCreatedAt: 
     completed: completedTasks.length,
   };
 
-  const remaining = scopeTasks.length - completedTasks.length;
-  const recentStart = Math.max(historyStart, todayValue - 28 * DAY_MS);
-  const recentCompletions = completedTasks.filter((task) => (
-    new Date(task.updatedAt).getTime() >= recentStart
-  )).length;
-  const recentWeeks = Math.max(1, (todayValue - recentStart) / WEEK_MS);
-  const elapsedWeeks = Math.max(1, (todayValue - historyStart) / WEEK_MS);
-  const weeklyVelocity = recentCompletions > 0
-    ? recentCompletions / recentWeeks
-    : completedTasks.length / elapsedWeeks;
-  const forecast = remaining > 0 && weeklyVelocity > 0
-    ? {
-        optimisticAt: todayValue + (remaining / (weeklyVelocity * 1.4)) * WEEK_MS,
-        conservativeAt: todayValue + (remaining / (weeklyVelocity * .6)) * WEEK_MS,
-      }
-    : null;
-
   return {
     scope: scopeTasks.length,
-    started: activeStartedTasks.length,
+    started: startedTasks.length,
     completed: completedTasks.length,
-    unstarted: Math.max(0, scopeTasks.length - startedTasks.length),
     points,
-    forecast,
-  } satisfies {
-    scope: number;
-    started: number;
-    completed: number;
-    unstarted: number;
-    points: ProgressPoint[];
-    forecast: ProgressForecast | null;
   };
 }
 
@@ -285,15 +222,12 @@ function DashboardProgressChart({ progressData, todayValue }: {
 }) {
   const { locale, text } = useTaskboardI18n();
   const [progressHoverIndex, setProgressHoverIndex] = useState<number | null>(null);
-  const rangeEnd = new Date(todayValue);
-  rangeEnd.setMonth(rangeEnd.getMonth() + 3);
-  const rangeEndValue = rangeEnd.getTime();
   const progressChart = useMemo(() => {
     const left = 0;
     const right = 426;
     const top = 28;
     const bottom = 227;
-    const currentX = 294;
+    const currentX = right - 4;
     const valueMaximum = Math.max(1, progressData.scope);
     const y = (value: number) => bottom - (value / valueMaximum) * (bottom - top);
     const points = progressData.points.map((point, index) => ({
@@ -304,16 +238,6 @@ function DashboardProgressChart({ progressData, todayValue }: {
       .map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(2)} ${y(point[key]).toFixed(2)}`)
       .join(" ");
     const completedPath = path("completed");
-    const forecast = progressData.forecast
-      ? {
-          optimisticX: currentX + ((right - currentX)
-            * (progressData.forecast.optimisticAt - todayValue))
-            / (rangeEndValue - todayValue),
-          conservativeX: currentX + ((right - currentX)
-            * (progressData.forecast.conservativeAt - todayValue))
-            / (rangeEndValue - todayValue),
-        }
-      : null;
     return {
       left,
       right,
@@ -322,14 +246,13 @@ function DashboardProgressChart({ progressData, todayValue }: {
       currentX,
       y,
       points,
-      scopePath: `${path("scope")} L${right} ${y(progressData.scope).toFixed(2)}`,
+      scopePath: path("scope"),
       startedPath: path("started"),
       completedPath,
       completedArea: `${completedPath} L${currentX} ${bottom} L${left} ${bottom} Z`,
-      forecast,
       maximumCompletions: Math.max(1, ...progressData.points.map((point) => point.completions)),
     };
-  }, [progressData, rangeEndValue, todayValue]);
+  }, [progressData]);
   const hoveredProgressPoint = progressHoverIndex === null
     ? null
     : progressChart.points[progressHoverIndex];
@@ -338,7 +261,7 @@ function DashboardProgressChart({ progressData, todayValue }: {
     <section className="dashboard-panel dashboard-tertiary-panel dashboard-progress-panel">
       <header className="dashboard-progress-header">
         <div className="dashboard-progress-title">
-          <span>{text("累计进度", "Cumulative progress")}</span>
+          <span>{text("进度趋势（估算）", "Progress trend (estimate)")}</span>
         </div>
         <div className="dashboard-progress-legend">
           <span className="tone-scope"><i />{text("范围", "Scope")} <strong>{progressData.scope}</strong></span>
@@ -347,6 +270,10 @@ function DashboardProgressChart({ progressData, todayValue }: {
         </div>
       </header>
       <div className="dashboard-progress-body">
+        <p className="dashboard-progress-note">{text(
+          "只统计当前未归档议题。历史开始和完成时间依据计划日期与更新时间估算。",
+          "Includes current unarchived issues. Historical start and completion times are estimated from scheduled dates and updates.",
+        )}</p>
         <svg
           className="dashboard-progress-chart"
           viewBox="0 0 426 272"
@@ -361,10 +288,6 @@ function DashboardProgressChart({ progressData, todayValue }: {
               <stop offset="0" stopColor="#22b889" stopOpacity=".18" />
               <stop offset="1" stopColor="#22b889" stopOpacity="0" />
             </linearGradient>
-            <linearGradient id="dashboard-progress-forecast-area" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0" stopColor="#22b889" stopOpacity=".11" />
-              <stop offset="1" stopColor="#22b889" stopOpacity=".025" />
-            </linearGradient>
           </defs>
 
           <line
@@ -375,27 +298,9 @@ function DashboardProgressChart({ progressData, todayValue }: {
             y2={progressChart.bottom}
           />
           <path className="dashboard-progress-completed-area" d={progressChart.completedArea} />
-          {progressChart.forecast ? (
-            <path
-              className="dashboard-progress-forecast-area"
-              d={`M${progressChart.currentX} ${progressChart.y(progressData.completed)} L${progressChart.forecast.optimisticX} ${progressChart.y(progressData.scope)} L${progressChart.forecast.conservativeX} ${progressChart.y(progressData.scope)} Z`}
-            />
-          ) : null}
           <path className="dashboard-progress-line tone-scope" d={progressChart.scopePath} />
           <path className="dashboard-progress-line tone-started" d={progressChart.startedPath} />
           <path className="dashboard-progress-line tone-completed" d={progressChart.completedPath} />
-          {progressChart.forecast ? (
-            <>
-              <path
-                className="dashboard-progress-projection"
-                d={`M${progressChart.currentX} ${progressChart.y(progressData.completed)} L${progressChart.forecast.optimisticX} ${progressChart.y(progressData.scope)}`}
-              />
-              <path
-                className="dashboard-progress-projection"
-                d={`M${progressChart.currentX} ${progressChart.y(progressData.completed)} L${progressChart.forecast.conservativeX} ${progressChart.y(progressData.scope)}`}
-              />
-            </>
-          ) : null}
 
           {progressChart.points.slice(1).map((point, index) => {
             if (!point.completions) return null;
@@ -422,7 +327,7 @@ function DashboardProgressChart({ progressData, todayValue }: {
             y2={progressChart.bottom + 7}
           />
           <circle className="dashboard-progress-point tone-scope" cx={progressChart.currentX} cy={progressChart.y(progressData.scope)} r="4" />
-          <circle className="dashboard-progress-point tone-started" cx={progressChart.currentX} cy={progressChart.y(progressData.completed + progressData.started)} r="4" />
+          <circle className="dashboard-progress-point tone-started" cx={progressChart.currentX} cy={progressChart.y(progressData.started)} r="4" />
           <circle className="dashboard-progress-point tone-completed" cx={progressChart.currentX} cy={progressChart.y(progressData.completed)} r="4" />
 
           {hoveredProgressPoint ? (
@@ -443,7 +348,7 @@ function DashboardProgressChart({ progressData, todayValue }: {
                   {chartDate(hoveredProgressPoint.timestamp, locale)}
                 </text>
                 <text x="12" y="40">{text("范围", "Scope")} {hoveredProgressPoint.scope}</text>
-                <text x="12" y="58">{text("已开始", "Started")} {Math.max(0, hoveredProgressPoint.started - hoveredProgressPoint.completed)}</text>
+                <text x="12" y="58">{text("已开始", "Started")} {hoveredProgressPoint.started}</text>
                 <text x="88" y="58">{text("已完成", "Completed")} {hoveredProgressPoint.completed}</text>
                 <text className="dashboard-progress-tooltip-delta" x="88" y="40">
                   Δ {hoveredProgressPoint.scope - (progressChart.points[Math.max(0, progressHoverIndex! - 1)]?.scope ?? hoveredProgressPoint.scope)}
@@ -465,8 +370,8 @@ function DashboardProgressChart({ progressData, todayValue }: {
                 role="button"
                 tabIndex={0}
                 aria-label={text(
-                  `${chartDate(point.timestamp, locale)}：范围 ${point.scope}，已开始 ${Math.max(0, point.started - point.completed)}，已完成 ${point.completed}`,
-                  `${chartDate(point.timestamp, locale)}: scope ${point.scope}, started ${Math.max(0, point.started - point.completed)}, completed ${point.completed}`,
+                  `${chartDate(point.timestamp, locale)}：范围 ${point.scope}，已开始 ${point.started}，已完成 ${point.completed}`,
+                  `${chartDate(point.timestamp, locale)}: scope ${point.scope}, started ${point.started}, completed ${point.completed}`,
                 )}
                 onMouseEnter={() => setProgressHoverIndex(index)}
                 onMouseLeave={() => setProgressHoverIndex(null)}
@@ -484,11 +389,8 @@ function DashboardProgressChart({ progressData, todayValue }: {
           <text className="dashboard-progress-axis-label" x={progressChart.left} y="260">
             {chartDate(progressChart.points[0].timestamp, locale)}
           </text>
-          <text className="dashboard-progress-axis-label is-current" x={progressChart.currentX} y="260" textAnchor="middle">
+          <text className="dashboard-progress-axis-label is-current" x={progressChart.currentX} y="260" textAnchor="end">
             {chartDate(todayValue, locale)}
-          </text>
-          <text className="dashboard-progress-axis-label" x={progressChart.right} y="260" textAnchor="end">
-            {chartDate(rangeEndValue, locale, todayValue)}
           </text>
         </svg>
       </div>
@@ -501,6 +403,12 @@ export function DashboardView({
   projectCreatedAt,
   isAllProjects,
   tasks,
+  hierarchy,
+  projectNames,
+  queue,
+  onQueueChange,
+  recoverableTaskIds,
+  canClaimTask,
   presentations,
   currentUser,
   animateSummary,
@@ -557,21 +465,33 @@ export function DashboardView({
     contributionDateFormatter, monthMarkers, metrics,
   } = useMemo(() => {
     const upcomingEnd = todayValue + 14 * 86_400_000;
-    const activeTasks = tasks.filter((task) => task.status !== "done" && task.status !== "canceled");
-    const completedTasks = tasks.filter((task) => task.status === "done");
+    const activeTasks = tasks.filter((task) => !["done", "canceled"].includes(displayedIssueStatus(hierarchy, task)));
+    const completedTasks = tasks.filter((task) => displayedIssueStatus(hierarchy, task) === "done");
     const overdueTasks = activeTasks.filter((task) => task.dueDate && dayValue(task.dueDate) < todayValue);
     const upcomingTasks = activeTasks
       .filter((task) => task.dueDate && dayValue(task.dueDate) <= upcomingEnd)
       .sort((left, right) => (left.dueDate ?? "").localeCompare(right.dueDate ?? ""))
       .slice(0, 5);
-    const projectCompletion = calculateProjectCompletion(tasks);
+    const topLevelTasks = tasks.filter((task) => task.relations.parent === null && task.status !== "canceled");
+    const acceptedTopLevel = topLevelTasks.filter((task) => displayedIssueStatus(hierarchy, task) === "done").length;
+    const objectives = topLevelTasks.filter((task) => (hierarchy.get(task.id)?.total ?? 0) > 0);
+    const workItems = objectives.reduce((totals, task) => {
+      const issue = hierarchy.get(task.id)!;
+      return { completed: totals.completed + issue.completed, total: totals.total + issue.total };
+    }, { completed: 0, total: 0 });
+    const projectCompletion = {
+      accepted: acceptedTopLevel,
+      total: topLevelTasks.length,
+      percentage: topLevelTasks.length ? Math.round(acceptedTopLevel / topLevelTasks.length * 100) : 0,
+      workItems,
+    };
     const roleContributionMap = new Map<string, { actor: Task["assignee"]; count: number }>();
-    for (const task of tasks) {
+    for (const task of completedTasks) {
       const key = `${task.assignee.type}:${task.assignee.id}`;
       const current = roleContributionMap.get(key);
       roleContributionMap.set(key, {
         actor: task.assignee,
-        count: (current?.count ?? 0) + (task.status === "done" ? 1 : 0),
+        count: (current?.count ?? 0) + 1,
       });
     }
     const roleContributions = [...roleContributionMap.values()]
@@ -662,23 +582,23 @@ export function DashboardView({
     const metrics = [
       {
         label: taskStatusLabel(language, "in_progress"),
-        value: tasks.filter((task) => task.status === "in_progress").length,
+        value: tasks.filter((task) => displayedIssueStatus(hierarchy, task) === "in_progress").length,
         tone: "progress",
       },
       {
         label: taskStatusLabel(language, "in_review"),
-        value: tasks.filter((task) => task.status === "in_review").length,
+        value: tasks.filter((task) => displayedIssueStatus(hierarchy, task) === "in_review").length,
         tone: "review",
       },
       {
         label: taskStatusLabel(language, "blocked"),
-        value: tasks.filter((task) => task.status === "blocked").length,
+        value: tasks.filter((task) => displayedIssueStatus(hierarchy, task) === "blocked").length,
         tone: "blocked",
       },
       { label: text("已逾期", "Overdue"), value: overdueTasks.length, tone: "overdue" },
       {
         label: taskStatusLabel(language, "backlog"),
-        value: tasks.filter((task) => task.status === "backlog").length,
+        value: tasks.filter((task) => displayedIssueStatus(hierarchy, task) === "backlog").length,
         tone: "backlog",
       },
     ];
@@ -689,7 +609,7 @@ export function DashboardView({
       visibleLabelCounts, maximumVisibleLabelCount, contributionWeeks, contributionMaximum,
       contributionDateFormatter, monthMarkers, metrics,
     };
-  }, [language, locale, tasks, text, todayValue]);
+  }, [hierarchy, language, locale, tasks, text, todayValue]);
 
   const progressData = useMemo(() => {
     const aggregateCreatedAt = isAllProjects
@@ -708,20 +628,61 @@ export function DashboardView({
     (task) => presentations[task.id]?.processing.running,
   ), [presentations, tasks]);
 
-  const attentionItems = useMemo(() => activeTasks
-    .filter((task) => task.status === "blocked" || presentations[task.id]?.unread)
-    .sort((left, right) => {
-      const leftUnread = presentations[left.id]?.unread ? 1 : 0;
-      const rightUnread = presentations[right.id]?.unread ? 1 : 0;
-      return rightUnread - leftUnread
-        || right.activityUpdatedAt.localeCompare(left.activityUpdatedAt);
-    })
-    .slice(0, 5), [activeTasks, presentations]);
+  const blockedCount = metrics.find((metric) => metric.tone === "blocked")?.value ?? 0;
+  const priorityOrder = (left: Task, right: Task) => (
+    PRIORITIES.indexOf(left.priority) - PRIORITIES.indexOf(right.priority)
+    || right.activityUpdatedAt.localeCompare(left.activityUpdatedAt)
+  );
+  const attentionOrder = (left: Task, right: Task) => (
+    Number(Boolean(presentations[right.id]?.unread)) - Number(Boolean(presentations[left.id]?.unread))
+    || priorityOrder(left, right)
+  );
+  const queues: { id: DashboardQueue; label: string; action: string; empty: string; items: Task[] }[] = [
+    {
+      id: "review",
+      label: text("待确认", "To review"),
+      action: text("查看交付", "View delivery"),
+      empty: text("当前没有待确认的交付。", "No deliveries are waiting for review."),
+      items: activeTasks.filter((task) => displayedIssueStatus(hierarchy, task) === "in_review").sort(attentionOrder),
+    },
+    {
+      id: "resume",
+      label: text("可继续", "Can resume"),
+      action: text("查看执行", "View execution"),
+      empty: text("当前没有可继续的 Codex 会话。", "No Codex conversations can be resumed."),
+      items: activeTasks.filter((task) => recoverableTaskIds.has(task.id)).sort(priorityOrder),
+    },
+    {
+      id: "blocked",
+      label: text("阻塞", "Blocked"),
+      action: text("查看阻塞", "View blocker"),
+      empty: text("当前没有阻塞的议题。", "No issues are blocked."),
+      items: activeTasks.filter((task) => displayedIssueStatus(hierarchy, task) === "blocked").sort(attentionOrder),
+    },
+    {
+      id: "overdue",
+      label: text("已逾期", "Overdue"),
+      action: text("打开议题", "Open issue"),
+      empty: text("当前没有逾期的议题。", "No issues are overdue."),
+      items: [...overdueTasks].sort((left, right) => left.dueDate!.localeCompare(right.dueDate!) || priorityOrder(left, right)),
+    },
+    {
+      id: "claim",
+      label: text("待认领", "To claim"),
+      action: text("打开议题", "Open issue"),
+      empty: text("当前没有可认领的议题。", "No issues are available to claim."),
+      items: activeTasks.filter((task) => displayedIssueStatus(hierarchy, task) === "todo" && canClaimTask(task))
+        .sort(priorityOrder),
+    },
+  ];
+  const selectedQueue = queues.find((item) => item.id === queue)
+    ?? queues.find((item) => item.items.length > 0)
+    ?? queues[0];
 
   const summaryBody = isAllProjects
     ? text(
-        `所有项目共有 ${tasks.length} 个议题，${completedTasks.length} 个已完成，${activeTasks.length} 个尚未结束；当前 ${tasks.filter((task) => task.status === "blocked").length} 个遇到阻碍，${overdueTasks.length} 个已逾期。`,
-        `Across all projects, ${tasks.length} issues are tracked: ${completedTasks.length} completed and ${activeTasks.length} still open; ${tasks.filter((task) => task.status === "blocked").length} are blocked and ${overdueTasks.length} overdue.`,
+        `所有项目共有 ${tasks.length} 个议题，${completedTasks.length} 个已完成，${activeTasks.length} 个尚未结束。当前 ${blockedCount} 个遇到阻碍，${overdueTasks.length} 个已逾期。`,
+        `Across all projects, ${tasks.length} issues are tracked, with ${completedTasks.length} completed and ${activeTasks.length} still open. ${blockedCount} are blocked and ${overdueTasks.length} overdue.`,
       )
     : projectSummary?.summary
       ?? (projectSummary?.refreshing
@@ -735,45 +696,109 @@ export function DashboardView({
               "Codex 正在整理当前项目的进展、风险和下一步重点…",
               "Codex is reviewing the project's progress, risks, and next steps…",
             ));
-  const hour = new Date().getHours();
-  const greeting = hour < 12
-    ? text("上午好", "Good morning")
-    : hour < 18
-      ? text("下午好", "Good afternoon")
-      : text("晚上好", "Good evening");
-  const summaryDate = new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(today);
-  const summary = text(
-    `${greeting}，${currentUser.name}，今天是${summaryDate}，${summaryBody}`,
-    `${greeting}, ${currentUser.name}. Today is ${summaryDate}. ${summaryBody}`,
-  );
   const summaryReady = isAllProjects || projectSummary !== null || summaryLoadFailed;
 
   return (
     <div className="dashboard-view">
       <div className="dashboard-content">
+        <div className="dashboard-work">
+          <section className="dashboard-panel dashboard-queue" aria-labelledby="dashboard-queue-title">
+            <header><h1 id="dashboard-queue-title">{text("待处理议题", "Issues to act on")}</h1></header>
+            <div className="dashboard-queue-options" role="group" aria-label={text("按处理类型查看", "Filter by next action")}>
+              {queues.map((item) => (
+                <button
+                  type="button"
+                  className="dashboard-queue-option"
+                  aria-pressed={item.id === selectedQueue.id}
+                  aria-controls="dashboard-queue-items"
+                  onClick={() => onQueueChange(item.id)}
+                  key={item.id}
+                >
+                  <span>{item.label}</span><b>{item.items.length}</b>
+                </button>
+              ))}
+            </div>
+            <div className="dashboard-queue-items" id="dashboard-queue-items" key={selectedQueue.id}>
+              {selectedQueue.items.length ? selectedQueue.items.map((task) => {
+                const status = displayedIssueStatus(hierarchy, task);
+                const projectName = projectNames?.[task.projectId];
+                return (
+                  <button className="dashboard-queue-row" type="button" onClick={() => {
+                    onQueueChange(selectedQueue.id);
+                    onOpenTask(task);
+                  }} key={task.id}>
+                    <span className="dashboard-queue-status" title={taskStatusLabel(language, status)}>
+                      <StatusIcon status={status} size={15} aria-hidden="true" />
+                      {presentations[task.id]?.unread && <i title={text("有未读更新", "Unread updates")} />}
+                    </span>
+                    <span className="dashboard-queue-task">
+                      <strong title={task.title}>{task.title}</strong>
+                      <small>{[projectName, task.externalKey ?? task.identifier, task.assignee.name].filter(Boolean).join(" · ")}</small>
+                    </span>
+                    {selectedQueue.id === "overdue" && task.dueDate &&
+                      <time dateTime={task.dueDate}>{shortDate(task.dueDate, locale)}</time>}
+                    <span className="dashboard-queue-action">{selectedQueue.action} <span aria-hidden="true">→</span></span>
+                  </button>
+                );
+              }) : <div className="dashboard-empty" role="status">{selectedQueue.empty}</div>}
+            </div>
+          </section>
+
+          <section className="dashboard-panel dashboard-running-panel">
+            <header><span>{text("正在执行", "Running now")}</span><b>{runningTasks.length}</b></header>
+            <div className="dashboard-task-list">
+              {runningTasks.length ? runningTasks.map((task) => (
+                <article className="dashboard-running-card" key={task.id}>
+                  <button type="button" className="dashboard-running-open" onClick={() => onOpenTask(task)}>
+                    <small>{[projectNames?.[task.projectId], task.externalKey ?? task.identifier].filter(Boolean).join(" · ")}</small>
+                    <strong>{task.title}</strong>
+                  </button>
+                  <div className="dashboard-running-footer">
+                    <span className="task-processing is-running">
+                      <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />
+                      <span className="task-processing-label">{text("正在处理…", "Processing…")}</span>
+                    </span>
+                    <TaskConversationMenu
+                      conversations={presentations[task.id].conversations}
+                      onOpenConversation={onOpenConversation}
+                    />
+                  </div>
+                </article>
+              )) : <div className="dashboard-empty">{text("当前没有运行中的 Codex 会话。", "No Codex conversations are running.")}</div>}
+            </div>
+          </section>
+        </div>
+
         <div className="dashboard-overview">
           <header className="dashboard-heading">
-            <h1>{text("项目完成度", "Project completion")}</h1>
+            <h2>{text("顶层议题完成度", "Top-level issue completion")}</h2>
             <div className="dashboard-hero-value">
-              <strong>{projectCompletion.percentage}%</strong>
-              <span>{text(
-                projectCompletion.parentCount > 0
-                  ? `${projectCompletion.completedParents}/${projectCompletion.parentCount} 个顶层议题完成 · ${completedTasks.length} 个议题已完成`
-                  : "暂无可计算的议题",
-                projectCompletion.parentCount > 0
-                  ? `${projectCompletion.completedParents}/${projectCompletion.parentCount} top-level issues complete · ${completedTasks.length} issues complete`
-                  : "No issues to calculate",
-              )}</span>
+              <strong>{projectCompletion.total > 0 ? `${projectCompletion.percentage}%` : "—"}</strong>
+              <span>{projectCompletion.total > 0
+                ? text(`${projectCompletion.accepted}/${projectCompletion.total} 个顶层议题完成`, `${projectCompletion.accepted}/${projectCompletion.total} top-level issues complete`)
+                : text("暂无顶层议题", "No top-level issues")}
+                {projectCompletion.workItems.total > 0 && <>
+                  <br />
+                  {text(
+                    `${projectCompletion.workItems.completed}/${projectCompletion.workItems.total} 个目标执行项完成`,
+                    `${projectCompletion.workItems.completed}/${projectCompletion.workItems.total} goal work items complete`,
+                  )}
+                </>}
+              </span>
             </div>
           </header>
 
           <DashboardSummary
             projectId={projectId}
-            summary={summary}
+            summary={summaryBody}
             summaryReady={summaryReady}
             animateSummary={animateSummary}
             onSummaryAnimationStart={onSummaryAnimationStart}
           />
+          {projectSummary?.summary && projectSummary.updatedAt && <p className="dashboard-summary-time">{text(
+            `AI 总结更新于 ${new Date(projectSummary.updatedAt).toLocaleString(locale)}`,
+            `AI summary updated ${new Date(projectSummary.updatedAt).toLocaleString(locale)}`,
+          )}</p>}
         </div>
 
         <div className="dashboard-metrics">
@@ -817,71 +842,12 @@ export function DashboardView({
             </div>
           </section>
 
-          <section className="dashboard-panel dashboard-primary-panel dashboard-attention-panel">
-            <header><span>{text("需要关注（未读、阻塞）", "Needs attention (unread, blocked)")}</span></header>
-            <div className="dashboard-task-list">
-              {attentionItems.length ? attentionItems.map((task) => (
-                <button
-                  type="button"
-                  className="dashboard-attention-row"
-                  onClick={() => onOpenTask(task)}
-                  key={task.id}
-                >
-                  <span className="dashboard-attention-mark" aria-hidden="true">
-                    {presentations[task.id]?.unread && <i />}
-                  </span>
-                  <strong>{task.title}</strong>
-                  <small>ID: {task.externalKey ?? task.identifier}</small>
-                </button>
-              )) : (
-                <div className="dashboard-empty">{text("当前没有需要关注的议题", "No issues need attention")}</div>
-              )}
-            </div>
-          </section>
-
-          <section className="dashboard-panel dashboard-primary-panel dashboard-running-panel">
-            <header><span>{text("运行中对话", "Active conversations")}</span></header>
-            <div className="dashboard-task-list">
-              {runningTasks.length ? runningTasks.map((task) => (
-                <article
-                  className="dashboard-running-card"
-                  key={task.id}
-                  onClick={() => onOpenTask(task)}
-                >
-                  <button
-                    type="button"
-                    className="dashboard-running-open"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpenTask(task);
-                    }}
-                  >
-                    <small>ID: {task.externalKey ?? task.identifier}</small>
-                    <strong>{task.title}</strong>
-                  </button>
-                  <div className="dashboard-running-footer">
-                    <span className="task-processing is-running">
-                      <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />
-                      <span className="task-processing-label">{text("正在处理…", "Processing…")}</span>
-                    </span>
-                    <TaskConversationMenu
-                      conversations={presentations[task.id].conversations}
-                      onOpenConversation={onOpenConversation}
-                    />
-                  </div>
-                </article>
-              )) : (
-                <div className="dashboard-empty">{text("当前没有运行中的对话", "No active conversations")}</div>
-              )}
-            </div>
-          </section>
-
           <section className="dashboard-panel dashboard-secondary-panel dashboard-role-panel">
-            <header><span>{text("角色贡献", "Role contributions")}</span><b>{roleContributions.length}</b></header>
+            <header><span>{text("完成议题的负责人", "Completed issues by assignee")}</span><b>{roleContributions.length}</b></header>
             {roleContributions.length ? (
               <div className="dashboard-role-body">
                 <div className="dashboard-role-stack" aria-hidden="true">
-                  {roleContributions.filter((item) => item.count > 0).map((item, index) => (
+                  {roleContributions.map((item, index) => (
                     <i
                       className={`tone-${index % 5}`}
                       style={{ width: `${(item.count / completedTotal) * 100}%` }}
@@ -913,7 +879,7 @@ export function DashboardView({
           </section>
 
           <section className="dashboard-panel dashboard-secondary-panel dashboard-contribution-panel">
-            <header><span>{text("贡献图", "Contribution chart")}</span></header>
+            <header><span>{text("议题最近更新分布", "Most recent issue updates")}</span></header>
             <div className="dashboard-contribution-body">
               <div className="dashboard-contribution-chart">
                 <div className="dashboard-contribution-months" aria-hidden="true">
@@ -932,7 +898,7 @@ export function DashboardView({
                     <span style={{ gridRow: 4 }}>{text("三", "W")}</span>
                     <span style={{ gridRow: 6 }}>{text("五", "F")}</span>
                   </div>
-                  <div className="dashboard-contribution-grid" aria-label={text("过去一年议题贡献图", "Issue contributions over the past year")}>
+                  <div className="dashboard-contribution-grid" aria-label={text("按每个议题的最后更新日期计数", "Counts issues by their most recent update date")}>
                     {contributionWeeks.flat().map((day) => {
                       const level = day.count === 0
                         ? 0
@@ -972,7 +938,7 @@ export function DashboardView({
                   key={task.id}
                 >
                   <img
-                    src={task.status === "in_review" ? dueDoneIcon : dueEditIcon}
+                    src={displayedIssueStatus(hierarchy, task) === "in_review" ? dueDoneIcon : dueEditIcon}
                     alt=""
                     aria-hidden="true"
                   />

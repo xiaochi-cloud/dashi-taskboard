@@ -1,5 +1,6 @@
 import { useState, type RefObject } from "react";
 import { CODEX_AGENT_ACTOR, actorKey, assigneeTargetForActor, assigneeWorkflowHint } from "../actors";
+import { displayedIssueStatus, type BoardIssue } from "../boardHierarchy";
 import { taskPriorityLabel, taskStatusLabel, useTaskboardI18n } from "../i18n";
 import { labelPresentation } from "../labels";
 import type { TaskCardPresentation } from "../taskConversations";
@@ -12,16 +13,24 @@ import { TaskPropertyPicker } from "./TaskPropertyPicker";
 
 const STATUS_ORDER: TaskStatus[] = ["in_progress", "in_review", "blocked", "todo", "backlog", "done", "canceled"];
 const COLLAPSED_BY_DEFAULT = new Set<TaskStatus>(["done", "canceled"]);
-export type IssueListScope = "all" | "mine" | "ai" | "review";
+export type IssueListScope = "all" | "mine" | "ai" | "todo" | "review";
 
 interface IssueListViewProps {
   scrollRef: RefObject<HTMLDivElement | null>;
   tasks: Task[];
+  hierarchy: ReadonlyMap<string, BoardIssue>;
   presentations: Record<string, TaskCardPresentation>;
   currentUser: ActorIdentity;
   hasActiveFilters: boolean;
   scope: IssueListScope;
   onScopeChange: (scope: IssueListScope) => void;
+  onClearFilters: () => void;
+  canClearFilters: boolean;
+  canClaim: (task: Task) => boolean;
+  onClaim: (task: Task) => Promise<boolean>;
+  recoverableTaskIds: ReadonlySet<string>;
+  onRecover: (task: Task) => Promise<void>;
+  actionPending: boolean;
   onOpenTask: (task: Task) => void;
   onOpenConversation: (conversation: TaskCardPresentation["conversations"][number]) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
@@ -39,11 +48,19 @@ function calendarDate(value: string, locale: string) {
 export function IssueListView({
   scrollRef,
   tasks,
+  hierarchy,
   presentations,
   currentUser,
   hasActiveFilters,
   scope,
   onScopeChange,
+  onClearFilters,
+  canClearFilters,
+  canClaim,
+  onClaim,
+  recoverableTaskIds,
+  onRecover,
+  actionPending,
   onOpenTask,
   onOpenConversation,
   onUpdate,
@@ -52,6 +69,7 @@ export function IssueListView({
   const [collapsed, setCollapsed] = useState(() => new Set(COLLAPSED_BY_DEFAULT));
   const [priorityMenuTaskId, setPriorityMenuTaskId] = useState<string | null>(null);
   const [assigneeMenuTaskId, setAssigneeMenuTaskId] = useState<string | null>(null);
+  const [claimingTaskId, setClaimingTaskId] = useState<string | null>(null);
   const assigneeOptions = [currentUser, CODEX_AGENT_ACTOR].map((actor) => ({
     value: actorKey(actor),
     label: actor === currentUser ? text(`${actor.name}（我）`, `${actor.name} (me)`) : actor.name,
@@ -62,19 +80,22 @@ export function IssueListView({
     all: tasks,
     mine: tasks.filter((task) => assigneeTargetForActor(task.assignee, currentUser) === "current-user"),
     ai: tasks.filter((task) => task.assignee.type === "agent" || presentations[task.id]?.processing.running),
-    review: tasks.filter((task) => task.status === "in_review"),
+    todo: tasks.filter((task) => displayedIssueStatus(hierarchy, task) === "todo"),
+    review: tasks.filter((task) => displayedIssueStatus(hierarchy, task) === "in_review"),
   };
   const scopes: { value: IssueListScope; label: string }[] = [
     { value: "all", label: text("全部", "All issues") },
+    { value: "todo", label: text("待认领", "To claim") },
+    { value: "review", label: text("待确认", "Needs review") },
     { value: "mine", label: text("我负责", "Assigned to me") },
     { value: "ai", label: text("AI 协作", "AI work") },
-    { value: "review", label: text("待确认", "Needs review") },
   ];
   const groups = new Map<TaskStatus, Task[]>();
   for (const task of scopedTasks[scope]) {
-    const group = groups.get(task.status);
+    const status = displayedIssueStatus(hierarchy, task);
+    const group = groups.get(status);
     if (group) group.push(task);
-    else groups.set(task.status, [task]);
+    else groups.set(status, [task]);
   }
 
   function toggleStatus(status: TaskStatus) {
@@ -98,10 +119,16 @@ export function IssueListView({
       </div>
       <div className="issue-list-groups">
         {groups.size === 0 && (
-          <div className="issue-list-empty" role="status">
-            {hasActiveFilters || scope !== "all"
+          <div className="issue-list-empty">
+            <span role="status">{hasActiveFilters || scope !== "all"
               ? text("当前筛选下没有匹配议题", "No issues match the current filters")
-              : text("暂无议题", "No issues yet")}
+              : text("暂无议题", "No issues yet")}</span>
+            {(canClearFilters || scope !== "all") && (
+              <button type="button" onClick={() => {
+                if (canClearFilters) onClearFilters();
+                onScopeChange("all");
+              }}>{text("查看当前范围内的全部议题", "Show all issues in this scope")}</button>
+            )}
           </div>
         )}
         {STATUS_ORDER.map((status) => {
@@ -135,6 +162,28 @@ export function IssueListView({
                           {presentation?.unread && <span className="task-unread-dot" role="img" aria-label={text("有未读更新", "Unread updates")} />}
                         </button>
                         <span className="issue-list-metadata" aria-label={text("议题属性", "Issue properties")}>
+                          {canClaim(task) && (
+                            <button type="button" className="issue-run-trigger" disabled={claimingTaskId !== null}
+                              aria-label={text(`认领给我 ${displayIdentifier}`, `Claim ${displayIdentifier} for myself`)}
+                              onClick={async () => {
+                                setClaimingTaskId(task.id);
+                                try {
+                                  await onClaim(task);
+                                } finally {
+                                  setClaimingTaskId(null);
+                                }
+                              }}>
+                              {claimingTaskId === task.id
+                                ? text("认领中…", "Claiming…") : text("认领给我", "Claim for myself")}
+                            </button>
+                          )}
+                          {recoverableTaskIds.has(task.id) && (
+                            <button type="button" className="issue-run-trigger" disabled={actionPending}
+                              aria-label={text(`继续原会话 ${displayIdentifier}`, `Resume conversation for ${displayIdentifier}`)}
+                              onClick={() => void onRecover(task)}>
+                              {text("继续原会话", "Resume original conversation")}
+                            </button>
+                          )}
                           {processing?.running && (
                             <span className="issue-list-processing">
                               <span aria-hidden="true" />

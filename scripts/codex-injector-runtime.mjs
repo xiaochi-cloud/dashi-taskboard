@@ -86,6 +86,17 @@ function parseHostRequest(payload, parseAutomationRequest) {
     && typeof request.title === "string"
     && request.title.length > 0
     && request.title.length <= 240
+    && (request.model === undefined || (
+      typeof request.model === "string" && /^[\w./:-]{1,128}$/.test(request.model)
+    ))
+    && (request.reasoningEffort === undefined || (
+      typeof request.model === "string"
+      && typeof request.reasoningEffort === "string"
+      && /^[a-z]{1,32}$/.test(request.reasoningEffort)
+    ))
+    && (request.codexProjectId === undefined || (
+      typeof request.codexProjectId === "string" && request.codexProjectId.length <= 240
+    ))
   ) {
     return { id, request, error: null };
   }

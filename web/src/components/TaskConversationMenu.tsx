@@ -37,7 +37,7 @@ function conversationStatus(
     return text("正在处理", "Processing");
   }
   if (conversation.agentSession) return agentPlatformLabel(conversation.agentSession.platform);
-  return conversation.kind === "local-ai" ? text("已暂停", "Paused") : "Codex";
+  return conversation.kind === "local-ai" ? text("历史会话", "History") : "Codex";
 }
 
 export function TaskConversationMenu({

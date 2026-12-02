@@ -58,14 +58,14 @@ import {
   assigneeTargetForActor,
 } from "./actors";
 import { BoardColumn } from "./components/BoardColumn";
-import { buildBoardHierarchy } from "./boardHierarchy";
+import { buildBoardHierarchy, displayedIssueStatus } from "./boardHierarchy";
 import type { AiChatOpenThreadRequest } from "./components/AiChat";
 import {
   BoardCardDisplayMenu,
   DEFAULT_BOARD_DISPLAY_SETTINGS,
   type BoardDisplaySettings,
 } from "./components/BoardCardDisplayMenu";
-import { DashboardView } from "./components/DashboardView";
+import { DashboardView, type DashboardQueue } from "./components/DashboardView";
 import { ProjectReadmeView } from "./components/ProjectReadmeView";
 import { IssueListView, type IssueListScope } from "./components/IssueListView";
 import { JiraConnectionDialog } from "./components/JiraConnectionDialog";
@@ -84,6 +84,7 @@ import {
   RelationIcon,
 } from "./components/SemanticIcons";
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
+import { DispatchModelSettings, readDispatchSettings } from "./components/DispatchModelSettings";
 import { TaskboardIcon } from "./components/TaskboardIcon";
 import { TaskContextMenu } from "./components/TaskContextMenu";
 import { TaskDetail, type CodexRunDestination } from "./components/TaskDetail";
@@ -92,6 +93,7 @@ import {
   type NewTaskCreateOptions,
   type NewTaskEditorDraft,
 } from "./components/TaskEditor";
+import { TaskPlanDialog } from "./components/TaskPlanDialog";
 import { TaskFilterMenu, type TaskSort } from "./components/TaskFilterMenu";
 import {
   PROJECT_BOARD_DISPLAY_SETTINGS_KEY_PREFIX,
@@ -159,7 +161,7 @@ type DetailSourceScroll =
   | { projectId: string; view: "issues"; status: TaskStatus; scrollTop: number; scrollLeft: number }
   | { projectId: string; view: "list"; scrollTop: number };
 type GanttZoom = "day" | "week" | "month";
-type ActionError = string | readonly [string, string];
+type ActionError = string | readonly [string, string] | { message: string; task: Task };
 type ProjectLoadError = {
   source: "projects";
   operation: "initial" | "refresh";
@@ -184,6 +186,7 @@ const GanttView = lazy(() => import("./components/GanttView").then((module) => (
 interface EditorState {
   status: TaskStatus;
   projectId?: string | null;
+  parent?: Task;
 }
 
 interface ContextMenuState {
@@ -777,15 +780,19 @@ export function App() {
   const [archivedTasks, setArchivedTasks] = useState<Task[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [hasLoadedTasks, setHasLoadedTasks] = useState(false);
+  const [loadedArchiveProjectId, setLoadedArchiveProjectId] = useState<string | null>(null);
   const [projectLoadError, setProjectLoadError] = useState<ProjectLoadError | null>(null);
   const [tasksLoadError, setTasksLoadError] = useState<TasksLoadError | null>(null);
   const loadError: LoadError | null = projectLoadError ?? tasksLoadError;
   const [actionError, setActionError] = useState<ActionError | null>(null);
+  const partiallyCreatedTask = actionError && typeof actionError === "object" && "task" in actionError
+    ? actionError.task
+    : null;
   const actionErrorText = actionError === null
     ? null
     : typeof actionError === "string"
       ? actionError
-      : text(actionError[0], actionError[1]);
+      : "message" in actionError ? actionError.message : text(actionError[0], actionError[1]);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [search, setSearch] = useState("");
   const [rootIssueId, setRootIssueId] = useState<string | null>(null);
@@ -804,6 +811,7 @@ export function App() {
     }
   }, []);
   const [dashboardSummaryAnimatedProjectId, setDashboardSummaryAnimatedProjectId] = useState<string | null>(null);
+  const [dashboardQueues, setDashboardQueues] = useState<Partial<Record<string, DashboardQueue>>>({});
   const [ganttZoom, setGanttZoom] = useState<GanttZoom>("week");
   const [ganttHideCompleted, setGanttHideCompleted] = useState(false);
   const [ganttTodayRequest, setGanttTodayRequest] = useState(0);
@@ -816,11 +824,11 @@ export function App() {
   const [pendingArchivedTaskDelete, setPendingArchivedTaskDelete] = useState<Task | null>(null);
   const [deletingArchivedTaskId, setDeletingArchivedTaskId] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
-  const [newTaskDraft, setNewTaskDraft] = useState<{
-    projectId: string;
+  const [taskPlanTarget, setTaskPlanTarget] = useState<{ goal: Task | null } | null>(null);
+  const [newTaskDrafts, setNewTaskDrafts] = useState<Record<string, {
     targetProjectId: string | null;
     draft: NewTaskEditorDraft;
-  } | null>(null);
+  }>>({});
   const [detailTaskIdentifier, setDetailTaskIdentifier] = useState<string | null>(
     () => readIssueIdentifier(window.location.search),
   );
@@ -874,7 +882,15 @@ export function App() {
   const boardColumnScrollRefs = useRef<Partial<Record<TaskStatus, HTMLDivElement | null>>>({});
   const detailSourceProjectIdRef = useRef<string | null>(null);
   const pendingDetailSourceScrollRef = useRef<DetailSourceScroll | null>(null);
-  const taskScopeProjectId = detailSourceProjectIdRef.current ?? selectedProjectId;
+  const taskScopeProjectId = detailSourceProjectIdRef.current === ALL_PROJECTS_ID
+    ? ALL_PROJECTS_ID
+    : selectedProjectId;
+  const detailSourceView = detailSourceProjectIdRef.current && detailSourceProjectIdRef.current !== selectedProjectId
+    ? readProjectBoardView(detailSourceProjectIdRef.current)
+    : boardView;
+  const detailBackLabel = detailSourceView === "dashboard"
+    ? text("返回仪表盘", "Back to dashboard")
+    : text("返回项目视图", "Back to project view");
   const taskScopeProjectIdRef = useRef(taskScopeProjectId);
   taskScopeProjectIdRef.current = taskScopeProjectId;
 
@@ -1163,7 +1179,8 @@ export function App() {
   }, [automationProjectContext, hostContext, manageTaskboardSkillPath, selectedProject]);
   const referenceTasks = useMemo(() => [...tasks, ...archivedTasks], [archivedTasks, tasks]);
   const detailTask = detailTaskIdentifier
-    ? referenceTasks.find((task) => task.identifier === detailTaskIdentifier) ?? null
+    ? referenceTasks.find((task) => task.identifier === detailTaskIdentifier
+      && (isAllProjects || task.projectId === selectedProjectId)) ?? null
     : null;
   const detailTaskId = detailTask?.id ?? null;
   const contextMenuTask = contextMenu
@@ -1236,9 +1253,15 @@ export function App() {
     : projectMenuCandidates;
   const firstEmptyProjectId = projectMenuChoices.find((project) => project.issueCount === 0)?.id ?? null;
   const hasProjectsWithIssues = projectMenuChoices.some((project) => project.issueCount > 0);
-  const editorProjectId = editor?.projectId
-    ?? (newTaskDraft?.projectId === selectedProjectId ? newTaskDraft.targetProjectId : undefined)
-    ?? (isAllProjects ? GLOBAL_PROJECT_ID : selectedProjectId);
+  const editorDraftKey = editor ? JSON.stringify([
+    editor.parent?.projectId ?? selectedProjectId,
+    editor.parent?.id ?? null,
+    editor.status,
+  ]) : null;
+  const editorDraft = editorDraftKey ? newTaskDrafts[editorDraftKey] : undefined;
+  const editorProjectId = editor?.projectId !== undefined ? editor.projectId : editorDraft
+    ? editorDraft.targetProjectId
+    : isAllProjects ? GLOBAL_PROJECT_ID : selectedProjectId;
   const developmentEditorProjectId = isAllProjects && editor ? editorProjectId : null;
   const createTargetProjects = projectChoices.flatMap((choice) => {
     const project = projects.find((candidate) => candidate.id === choice.id);
@@ -1574,11 +1597,12 @@ export function App() {
   ]);
 
   function openTaskDetail(task: Pick<Task, "identifier" | "projectId">) {
-    const fullTask = tasksRef.current.find((candidate) => candidate.identifier === task.identifier);
+    const fullTask = tasksRef.current.find((candidate) => candidate.identifier === task.identifier
+      && candidate.projectId === task.projectId);
     if (fullTask) markTaskRead(fullTask);
     const currentIssue = readIssueIdentifier(window.location.search);
     if (!currentIssue) detailSourceProjectIdRef.current = selectedProjectId;
-    if (isAllProjects) setSelectedProjectId(task.projectId);
+    if (selectedProjectId !== task.projectId) setSelectedProjectId(task.projectId);
     if (boardView === "list" && issueListRef.current) {
       pendingDetailSourceScrollRef.current = {
         projectId: selectedProjectId,
@@ -1612,6 +1636,9 @@ export function App() {
     window.history.pushState(window.history.state, "", detailUrl);
   }
 
+  const openTaskDetailRef = useRef(openTaskDetail);
+  openTaskDetailRef.current = openTaskDetail;
+
   function inheritedLabelsForChild(parent: Task): string[] {
     const taskById = new Map(tasksRef.current.map((candidate) => [candidate.id, candidate]));
     const labels: string[] = [];
@@ -1626,26 +1653,9 @@ export function App() {
     return [...new Set(labels)];
   }
 
-  function openChildTaskEditor(parent: Task, status: TaskStatus = "todo") {
-    setNewTaskDraft({
-      projectId: selectedProjectId,
-      targetProjectId: parent.projectId,
-      draft: {
-        title: "",
-        descriptionSegments: [],
-        status,
-        priority: "none",
-        assignee: currentUser,
-        selectedLabels: inheritedLabelsForChild(parent),
-        developmentContext: null,
-        startDate: "",
-        dueDate: "",
-        recurrence: null,
-        relations: { parentId: parent.id, relatedIds: [], subIssueIds: [] },
-      },
-    });
-    setEditor({ status, projectId: parent.projectId });
-  }
+  const openChildTaskEditor = useCallback((parent: Task, status: TaskStatus = "todo") => {
+    setEditor({ status, projectId: parent.projectId, parent });
+  }, []);
 
   function closeTaskDetail() {
     const sourceProjectId = detailSourceProjectIdRef.current ?? selectedProjectId;
@@ -1653,7 +1663,7 @@ export function App() {
     setDetailTaskIdentifier(null);
     if (sourceProjectId !== selectedProjectId) {
       setSelectedProjectId(sourceProjectId);
-      setBoardView(sourceProjectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(sourceProjectId));
+      setBoardView(readProjectBoardView(sourceProjectId));
     }
     const url = buildIssueUrl(window.location.href, sourceProjectId, null);
     window.history.replaceState(window.history.state, "", url);
@@ -1708,7 +1718,7 @@ export function App() {
       if (!routeIssueIdentifier) detailSourceProjectIdRef.current = null;
       setDetailTaskIdentifier(routeIssueIdentifier);
       if (routeProjectId === selectedProjectId) return;
-      setBoardView(routeProjectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(routeProjectId));
+      setBoardView(readProjectBoardView(routeProjectId));
       setSelectedProjectId(routeProjectId);
     }
 
@@ -1733,7 +1743,7 @@ export function App() {
 
   useEffect(() => {
     if (selectedProjectId) {
-      setBoardView(selectedProjectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(selectedProjectId));
+      setBoardView(readProjectBoardView(selectedProjectId));
     }
   }, [selectedProjectId]);
 
@@ -2063,16 +2073,18 @@ export function App() {
       const nextArchivedTasks = await listArchivedTasks(taskProjectId, options.signal);
       if (requestId !== tasksRequestRef.current) return;
       setArchivedTasks(sortTasks(nextArchivedTasks));
+      setLoadedArchiveProjectId(projectId);
     } catch (error) {
       if ((error as Error).name !== "AbortError" && requestId === tasksRequestRef.current) {
         setTasksLoadError({ source: "tasks", requestId, message: errorMessage(error) });
       }
     } finally {
-      if (!options.quiet && requestId === tasksRequestRef.current) setTasksLoading(false);
+      if (requestId === tasksRequestRef.current) setTasksLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    setLoadedArchiveProjectId(null);
     if (!taskScopeProjectId) {
       setTasks([]);
       setArchivedTasks([]);
@@ -2218,7 +2230,7 @@ export function App() {
     const operation = { id: ++undoSequenceRef.current, undo };
     undoStackRef.current = [...undoStackRef.current.slice(-19), operation];
     if (!message) return;
-    showToast(message, { label: `${text("撤回", "Undo")} ${undoShortcut}`, run: () => void performUndo() });
+    showToast(message, { label: `${text("撤回", "Undo")} ${undoShortcut}`, run: () => void performUndo() }, "undo");
   }
 
   async function performUndo() {
@@ -2258,8 +2270,24 @@ export function App() {
     setTasks((tasks) => sortTasks(tasks.map((task) => task.id === restored.id ? restored : task)));
   }
 
+  const rootIssues = useMemo(() => referenceTasks.filter((task) => !task.relations.parent), [referenceTasks]);
+  const rootIssue = rootIssues.find((task) => task.id === rootIssueId) ?? null;
+  const showsIssueFilters = boardView === "issues" || boardView === "list" || boardView === "gantt";
+  const createParent = detailTask ?? (showsIssueFilters ? rootIssue : null);
+  const canCreateIssue = Boolean((selectedProject || isAllProjects) && !isJiraProject
+    && createParent?.source !== "jira" && !createParent?.archivedAt);
+  const planGoal = detailTask ?? (showsIssueFilters ? rootIssue : null);
+  const canPlanTasks = localAiChatAvailable && taskboardMetadata?.mode !== "cloud" && canCreateIssue
+    && planGoal?.status !== "done" && planGoal?.status !== "canceled";
+
+  const openBoardTaskEditor = useCallback((status: TaskStatus) => {
+    if (createParent) openChildTaskEditor(createParent, status);
+    else setEditor({ status });
+  }, [createParent, openChildTaskEditor]);
+
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
+      if (taskPlanTarget) return;
       const target = event.target as HTMLElement | null;
       const isTyping = target?.matches("input, textarea, select, [contenteditable='true']");
       if (
@@ -2273,16 +2301,16 @@ export function App() {
         void performUndo();
         return;
       }
-      if (isTyping || contextMenu || projectMenuOpen) return;
+      if (event.defaultPrevented || isTyping || contextMenu || projectMenuOpen || editor) return;
       if (
         event.key.toLowerCase() === "c"
         && !event.metaKey
         && !event.ctrlKey
-        && selectedProjectId
-        && !isJiraProject
+        && !event.altKey
+        && canCreateIssue
       ) {
         event.preventDefault();
-        setEditor({ status: "todo" });
+        openBoardTaskEditor("todo");
       }
       if (
         event.key === "/"
@@ -2293,14 +2321,14 @@ export function App() {
         event.preventDefault();
         document.getElementById("task-search")?.focus();
       }
-      if (event.key === "Escape" && detailTaskId) {
+      if (event.key === "Escape" && detailTaskIdentifier) {
         closeTaskDetail();
       }
     }
 
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [boardView, contextMenu, detailTaskId, editor, isJiraProject, projectMenuOpen, selectedProjectId]);
+  }, [boardView, canCreateIssue, contextMenu, detailTaskId, detailTaskIdentifier, editor, openBoardTaskEditor, projectMenuOpen, selectedProjectId, taskPlanTarget]);
 
   const taskComparator = useMemo(() => {
     if (taskSort === "name") {
@@ -2313,16 +2341,6 @@ export function App() {
     return () => 0;
   }, [language, taskSort]);
 
-  const rootIssues = useMemo(() => referenceTasks.filter((task) => !task.relations.parent), [referenceTasks]);
-  const rootIssue = rootIssues.find((task) => task.id === rootIssueId) ?? null;
-
-  function openBoardTaskEditor(status: TaskStatus) {
-    if (rootIssue) {
-      openChildTaskEditor(rootIssue, status);
-    } else {
-      setEditor({ status });
-    }
-  }
   const rootScope = useMemo(() => {
     if (!rootIssue) return null;
     const childrenByParent = new Map<string, string[]>();
@@ -2344,11 +2362,17 @@ export function App() {
     [rootScope, tasks],
   );
 
+  const boardHierarchy = useMemo(() => buildBoardHierarchy(tasks, referenceTasks), [tasks, referenceTasks]);
+  const filterMenuTasks = useMemo(() => scopedTasks.map((task) => {
+    const status = displayedIssueStatus(boardHierarchy.issues, task);
+    return status === task.status ? task : { ...task, status };
+  }), [boardHierarchy, scopedTasks]);
   const filteredTasks = useMemo(() => {
     return scopedTasks.filter(
-      (task) => matchesTaskSearch(task, search, language) && matchesTaskFilters(task, filters),
+      (task) => matchesTaskSearch(task, search, language)
+        && matchesTaskFilters({ ...task, status: displayedIssueStatus(boardHierarchy.issues, task) }, filters),
     ).sort(taskComparator);
-  }, [filters, language, scopedTasks, search, taskComparator]);
+  }, [boardHierarchy, filters, language, scopedTasks, search, taskComparator]);
 
   const filteredArchivedTasks = useMemo(() => archivedTasks.filter(
     (task) => (!rootScope || rootScope.has(task.id))
@@ -2417,7 +2441,6 @@ export function App() {
     tasks,
   ]);
 
-  const boardHierarchy = useMemo(() => buildBoardHierarchy(tasks, referenceTasks), [tasks, referenceTasks]);
   const issueCodexThreadIds = useMemo(() => Object.fromEntries(tasks
     .filter((task) => task.status === "in_progress")
     .map((task) => [
@@ -2440,13 +2463,18 @@ export function App() {
     ) as Record<TaskStatus, Task[]>;
   }, [boardHierarchy, taskComparator, rootScope, search, language, filters, taskPresentations, issueCodexThreadIds]);
   const runningHostThreadId = hostContext?.threadRunning ? normalizeCodexThreadId(hostContext.threadId) : "";
-  const recoverableTasks = localAiChatAvailable ? tasksByStatus.in_progress.filter((task) => {
+  function canAttemptRecovery(task: Task) {
     const threadId = issueCodexThreadIds[task.id];
     // A crashed native Codex can leave an unfinished turn in its session log.
     // The dispatch endpoint checks the live thread before starting another turn.
-    return threadId && threadId !== runningHostThreadId
+    return localAiChatAvailable && Boolean(threadId) && threadId !== runningHostThreadId
       && !aiThreadsByTask.get(task.id)?.some((thread) => thread.currentRun?.status === "running");
-  }) : [];
+  }
+  const recoverableTasks = tasksByStatus.in_progress.filter(canAttemptRecovery);
+  const recoverableTaskIds = new Set(tasks
+    .filter((task) => displayedIssueStatus(boardHierarchy.issues, task) === "in_progress"
+      && canAttemptRecovery(task) && !taskPresentations[task.id]?.processing.running)
+    .map((task) => task.id));
   const boardGoals = boardHierarchy.roots.filter((issue) => issue.total > 0
     && (issue.task.id === rootIssueId || !["done", "canceled"].includes(issue.status)));
 
@@ -2463,6 +2491,16 @@ export function App() {
   const otherTaskTabs = boardDisplaySettings.sidebarStatuses;
   const otherTaskTabsKey = otherTaskTabs.join(",");
   const otherTasksAvailable = otherTaskTabs.length > 0;
+  const hasSearchTerms = Boolean(search.trim()) || activeFilterCount > 0;
+  const boardHasMatches = mainBoardItems.some((status) => status === "archived"
+    ? filteredArchivedTasks.length > 0 : tasksByStatus[status].length > 0);
+  const otherTasksHaveMatches = otherTaskTabs.some((status) => status === "archived"
+    ? filteredArchivedTasks.length > 0 : tasksByStatus[status].length > 0);
+
+  function clearTaskSearch() {
+    setSearch("");
+    setFilters(EMPTY_TASK_FILTERS);
+  }
 
   useEffect(() => {
     if (!otherTasksAvailable) {
@@ -2509,9 +2547,9 @@ export function App() {
     inlineFiles: PendingInlineAttachment[],
     inlineImages: PendingInlineImage[],
     createOptions?: NewTaskCreateOptions,
-  ) {
-    if (!selectedProjectId || !editor) return;
-    const targetProjectId = editorProjectId ?? selectedProjectId;
+  ): Promise<Task | null> {
+    if (!editorDraftKey || !editorProjectId) return null;
+    const targetProjectId = editorProjectId;
     setActionError(null);
     let saved = await createTaskRequest(targetProjectId, draft);
     setProjects((current) => current.map((project) => (
@@ -2591,17 +2629,30 @@ export function App() {
       ...current.filter((task) => !relationUpdates.has(task.id)),
       ...relationUpdates.values(),
     ]));
-    setNewTaskDraft(null);
+    setNewTaskDrafts((current) => {
+      if (!current[editorDraftKey]) return current;
+      const next = { ...current };
+      delete next[editorDraftKey];
+      return next;
+    });
     const failedWrites = [
       ...(relationWriteFailed ? [{ zh: "关系", en: "relations" }] : []),
       ...(postCreateWriteFailed ? [{ zh: "正文或媒体", en: "description or media" }] : []),
     ];
     if (!createOptions?.keepOpen || failedWrites.length > 0) setEditor(null);
     if (failedWrites.length > 0) {
-      setActionError(text(
-        `${saved.identifier} 已创建，但以下内容写入失败：${failedWrites.map((failure) => failure.zh).join("、")}。`,
-        `${saved.identifier} was created, but these follow-up writes failed: ${failedWrites.map((failure) => failure.en).join(", ")}.`,
-      ));
+      setActionError({
+        task: saved,
+        message: text(
+          `${saved.identifier} 已创建，${failedWrites.map((failure) => failure.zh).join("、")}保存不完整。`,
+          `${saved.identifier} was created. Some ${failedWrites.map((failure) => failure.en).join(", ")} could not be saved.`,
+        ),
+      });
+    } else if (!createOptions?.keepOpen) {
+      showToast(text(`已创建 ${saved.identifier}`, `Created ${saved.identifier}`), {
+        label: text("查看议题", "View issue"),
+        run: () => openTaskDetailRef.current(saved),
+      });
     }
     pushUndo(null, async () => {
       const restoredRelations = new Map<string, Task>();
@@ -2644,10 +2695,16 @@ export function App() {
     if (createOptions?.runNow && failedWrites.length === 0) {
       await openTaskInThread(saved, canRunInPopup(saved.projectId) ? "popup" : "codex");
     }
+    return failedWrites.length === 0 ? saved : null;
+  }
+
+  function canClaimTask(task: Task) {
+    return task.status === "todo" && !task.archivedAt && task.source !== "jira"
+      && !taskPresentations[task.id]?.processing.running;
   }
 
   async function claimTask(task: Task) {
-    if (task.status !== "todo") return false;
+    if (!canClaimTask(task)) return false;
     try {
       await updateTaskProperties(task, { status: "in_progress", assigneeTarget: "current-user" });
       return true;
@@ -2658,23 +2715,51 @@ export function App() {
 
   async function claimTasks(visibleTasks: Task[]) {
     let failed = 0;
-    for (const task of visibleTasks) {
+    const claimable = visibleTasks.filter(canClaimTask);
+    for (const task of claimable) {
       if (!await claimTask(task)) failed += 1;
     }
+    const claimed = claimable.length - failed;
+    if (claimed > 0) showToast(text(`已认领 ${claimed} 项。`, `Claimed ${claimed} issues.`));
     if (failed) {
       setActionError(text(`有 ${failed} 项未能认领，请刷新后重试。`, `${failed} issues could not be claimed. Refresh and try again.`));
     }
   }
 
+  async function resumeOriginalConversation(task: Task) {
+    const { thread } = await dispatchIssueToCodex(task.id, undefined, issueCodexThreadIds[task.id]);
+    setDispatchedAiThread(thread);
+  }
+
+  async function recoverTask(task: Task) {
+    if (openingThreadTaskId || !recoverableTaskIds.has(task.id)) return;
+    setOpeningThreadTaskId(task.id);
+    setActionError(null);
+    try {
+      await resumeOriginalConversation(task);
+      showToast(text(`已在原会话继续执行 ${task.identifier}。`, `Resumed ${task.identifier} in its original conversation.`));
+    } catch (error) {
+      const reason = error instanceof ApiError && error.code === "THREAD_BUSY"
+        ? text("原会话正在执行。", "The original conversation is already running.")
+        : error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
+          ? text("请退出另一个窗口或终端中的原会话，再重试。", "Close the original conversation in the other window or terminal, then try again.")
+          : errorMessage(error);
+      setActionError(text(`${task.identifier} 恢复失败。${reason}`, `Could not resume ${task.identifier}. ${reason}`));
+    } finally {
+      setOpeningThreadTaskId(null);
+    }
+  }
+
   async function recoverTasks() {
+    if (openingThreadTaskId || recoverableTasks.length === 0) return;
     let resumed = 0;
     let busy = 0;
     const failures: string[] = [];
     setActionError(null);
     for (const task of recoverableTasks) {
+      setOpeningThreadTaskId(task.id);
       try {
-        const { thread } = await dispatchIssueToCodex(task.id, undefined, issueCodexThreadIds[task.id]);
-        setDispatchedAiThread(thread);
+        await resumeOriginalConversation(task);
         resumed += 1;
       } catch (error) {
         if (error instanceof ApiError && ["THREAD_BUSY", "CODEX_THREAD_IN_USE"].includes(error.code)) {
@@ -2684,6 +2769,7 @@ export function App() {
         }
       }
     }
+    setOpeningThreadTaskId(null);
     showToast(text(
       `已恢复 ${resumed} 项，跳过占用中的会话 ${busy} 项。`,
       `Resumed ${resumed} issues. Skipped ${busy} busy conversations.`,
@@ -3185,7 +3271,7 @@ export function App() {
   }
 
   async function dispatchLocalIssue(task: Task, destination: CodexRunDestination) {
-    const { thread } = await dispatchIssueToCodex(task.id);
+    const { thread } = await dispatchIssueToCodex(task.id, undefined, undefined, readDispatchSettings());
     setDispatchedAiThread(thread);
     if (destination === "popup") {
       openAiExecutionInPopup(thread);
@@ -3195,13 +3281,14 @@ export function App() {
     }
   }
 
-  function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
-    void dispatchIssueToCodex(task.id, comment.id).then(({ thread }) => {
+  async function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
+    try {
+      const { thread } = await dispatchIssueToCodex(task.id, comment.id, undefined, readDispatchSettings());
       setDispatchedAiThread(thread);
       if (destination === "popup") openAiExecutionInPopup(thread);
       else openAiExecution(thread, task.threadBinding);
       showToast(text("评论已交给 Codex。", "Comment sent to Codex."));
-    }, (error) => {
+    } catch (error) {
       const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
         ? text(
           "原 Codex 会话正被另一个窗口或终端占用。退出那里的会话后再重试。",
@@ -3213,9 +3300,9 @@ export function App() {
         `Comment saved. Sending it to Codex failed. ${reason}`,
       ), {
         label: text("重试", "Retry"),
-        run: () => dispatchTaskComment(task, comment, destination),
+        run: () => void dispatchTaskComment(task, comment, destination),
       });
-    });
+    }
   }
 
   function expandCodexSidebar() {
@@ -3368,6 +3455,7 @@ export function App() {
           identifier: task.identifier,
           title: task.title,
           instruction: embeddedInstruction,
+          ...readDispatchSettings(),
           projectless,
           codexProjectId: codexProjectContext?.codexProjectId,
           codexProjectKind: codexProjectContext?.codexProjectKind ?? "local",
@@ -3390,12 +3478,13 @@ export function App() {
     setProjectMenuOpen(false);
     detailSourceProjectIdRef.current = null;
     setDetailTaskIdentifier(null);
-    setBoardView(projectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(projectId));
+    setBoardView(readProjectBoardView(projectId));
     if (projectId !== ALL_PROJECTS_ID) rememberProjectOpen(projectId);
     setSelectedProjectId(projectId);
     setSearch("");
     setRootIssueId(null);
     setFilters(EMPTY_TASK_FILTERS);
+    setIssueListScope("all");
     setActionError(null);
     undoStackRef.current = [];
     dismissUndoToast();
@@ -3617,8 +3706,8 @@ export function App() {
                 <button
                   className="detail-back-button"
                   type="button"
-                  aria-label={text("返回议题看板", "Back to issue board")}
-                  title={text("返回议题看板 (Esc)", "Back to issue board (Esc)")}
+                  aria-label={detailBackLabel}
+                  title={`${detailBackLabel} (Esc)`}
                   onClick={closeTaskDetail}
                 >
                   <LinearIcon name="chevronLeft" />
@@ -3765,17 +3854,32 @@ export function App() {
           <div ref={dragRegionRef} className="workspace-drag-region" aria-hidden="true" />
 
           <div className="header-actions">
-            {detailTask?.status === "todo" && detailTask.source !== "jira" && (
+            {localAiChatAvailable && <DispatchModelSettings />}
+            {detailTask?.archivedAt && <span className="header-archive-state">{text("已归档", "Archived")}</span>}
+            {detailTask && canClaimTask(detailTask) && (
               <button
                 className="issue-run-trigger no-drag"
                 type="button"
                 disabled={openingThreadTaskId === detailTask.id}
                 onClick={() => void claimTask(detailTask)}
               >
-                {text("认领", "Claim")}
+                {text("认领给我", "Claim for myself")}
               </button>
             )}
-            {detailTask && selectedProject && (
+            {detailTask && recoverableTaskIds.has(detailTask.id) && (
+              <button
+                className="issue-run-trigger no-drag"
+                type="button"
+                disabled={openingThreadTaskId !== null}
+                aria-busy={openingThreadTaskId === detailTask.id}
+                onClick={() => void recoverTask(detailTask)}
+              >
+                <TaskboardIcon name="automationPlay" />
+                <span>{text("继续原会话", "Resume original conversation")}</span>
+              </button>
+            )}
+            {detailTask && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
+              && !taskPresentations[detailTask.id]?.processing.running && (
               <button
                 className="issue-run-trigger no-drag"
                 type="button"
@@ -3785,10 +3889,12 @@ export function App() {
                 onClick={() => void openTaskInThread(detailTask)}
               >
                 <TaskboardIcon name="automationPlay" />
-                <span>{text("在 Codex 中触发", "Run in Codex")}</span>
+                <span>{text("交给 Codex", "Run in Codex")}</span>
               </button>
             )}
-            {detailTask && selectedProject && canRunInPopup(detailTask.projectId, detailTask.threadBinding) && (
+            {detailTask && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
+              && !taskPresentations[detailTask.id]?.processing.running
+              && canRunInPopup(detailTask.projectId, detailTask.threadBinding) && (
                 <button
                   className="issue-run-trigger no-drag"
                   type="button"
@@ -3797,7 +3903,7 @@ export function App() {
                   onClick={() => void openTaskInThread(detailTask, "popup")}
                 >
                   <TaskboardIcon name="automationPlay" />
-                  <span>{text("在右下角触发", "Run in Taskboard popup")}</span>
+                  <span>{text("在右下角运行", "Run in Taskboard popup")}</span>
                 </button>
             )}
             {selectedProject && (
@@ -3823,15 +3929,25 @@ export function App() {
                 <RefreshIcon color="currentColor" />
               </button>
             )}
-            {selectedProjectId && !isJiraProject && (
+            {canPlanTasks && (
               <button
-                className="icon-button header-create-button"
+                className="issue-run-trigger no-drag"
                 type="button"
-                onClick={() => setEditor({ status: "todo" })}
-                aria-label={text("新建议题", "Create issue")}
-                title={text("新建议题 (C)", "Create issue (C)")}
+                onClick={() => setTaskPlanTarget({ goal: planGoal })}
+              >
+                {planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
+              </button>
+            )}
+            {canCreateIssue && (
+              <button
+                className="icon-button header-create-button workspace-create-issue"
+                type="button"
+                onClick={() => openBoardTaskEditor("todo")}
+                aria-label={createParent ? text("新建子议题", "New sub-issue") : text("新建议题", "New issue")}
+                title={createParent ? text("新建子议题 (C)", "New sub-issue (C)") : text("新建议题 (C)", "New issue (C)")}
               >
                 <PlusIcon color="currentColor" size={14} />
+                <span>{createParent ? text("新建子议题", "New sub-issue") : text("新建议题", "New issue")}</span>
               </button>
             )}
           </div>
@@ -3888,7 +4004,6 @@ export function App() {
               selected={rootIssue}
               onChange={(task) => {
                 setRootIssueId(task?.id ?? null);
-                if (task) document.getElementById("task-search")?.focus();
               }}
             />
             <div className={`search-field${search ? " has-value" : ""}`} title={rootIssue
@@ -3950,7 +4065,7 @@ export function App() {
               </div>
             )}
             <TaskFilterMenu
-              tasks={scopedTasks}
+              tasks={filterMenuTasks}
               search={search}
               labels={availableLabels}
               filters={filters}
@@ -3987,7 +4102,14 @@ export function App() {
           <div className="error-banner" role="alert">
             <span className="error-mark" aria-hidden="true"><LinearIcon name="alert" /></span>
             <div><strong>{text("任务面板需要处理", "Taskboard needs attention")}</strong><p>{actionErrorText ?? loadError?.message}</p></div>
-            <button
+            {partiallyCreatedTask ? (
+              <button type="button" onClick={() => {
+                setActionError(null);
+                openTaskDetail(partiallyCreatedTask);
+              }}>
+                {text("查看议题", "View issue")}
+              </button>
+            ) : <button
               type="button"
               onClick={() => {
                 setActionError(null);
@@ -3999,7 +4121,7 @@ export function App() {
               }}
             >
               {text("重试", "Try again")}
-            </button>
+            </button>}
           </div>
         )}
 
@@ -4018,8 +4140,10 @@ export function App() {
             attachmentsRevision={attachmentsRevision}
             onCreateLabel={persistProjectLabel}
             onDeleteLabel={removeProjectLabel}
-            onCreateChild={openChildTaskEditor}
+            onCreateChild={detailTask.source === "jira" || detailTask.archivedAt ? undefined : openChildTaskEditor}
             onUpdate={(current, changes) => updateTaskProperties(current, changes)}
+            onConfirmComplete={(current) => moveTask(current, "done")}
+            completionPending={movingTaskId !== null}
             onOpenTask={openTaskDetail}
             onAddRelation={(current, type, relatedTaskId, origin) => (
               mutateTaskRelation("add", current, type, relatedTaskId, origin)
@@ -4044,24 +4168,47 @@ export function App() {
             onPreviewAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecutionInPopup(detailAiThread)
               : undefined}
-            onDispatchComment={localAiChatAvailable ? dispatchTaskComment : undefined}
+            onDispatchComment={localAiChatAvailable && !detailTask.archivedAt ? dispatchTaskComment : undefined}
             onCopy={(text, message) => void copyText(text, message)}
             onError={setActionError}
           />
+        ) : detailTaskIdentifier ? (
+          <div className="page-empty">
+            {loadedArchiveProjectId === taskScopeProjectId && !loadError ? (
+              <>
+                <h2>{text("未找到议题", "Issue not found")}</h2>
+                <p>{text(`当前项目中找不到 ${detailTaskIdentifier}。`, `${detailTaskIdentifier} could not be found in this project.`)}</p>
+              </>
+            ) : <h2 role="status">{loadError
+              ? text("无法加载议题", "Could not load issue")
+              : text("正在加载议题…", "Loading issue…")}</h2>}
+            <button className="button secondary" type="button" onClick={closeTaskDetail}>
+              {text("返回议题看板", "Back to issue board")}
+            </button>
+          </div>
+        ) : boardView !== "issues" && boardView !== "readme" && tasksLoading && !hasLoadedTasks ? (
+          <div className="board-view-loading" role="status">{text("正在加载议题…", "Loading issues…")}</div>
         ) : boardView !== "readme"
           && hasLoadedTasks
           && tasks.length === 0
-          && selectedProject
-          && aiImportReadyProjectId === selectedProject.id ? (
+          && archivedTasks.length === 0
+          && loadedArchiveProjectId === taskScopeProjectId
+          && !loadError
+          && (selectedProject || isAllProjects) ? (
           <div className="page-empty">
-            <h2>{text("当前项目还没有任务", "This project has no issues yet")}</h2>
-            <p>{text(
-              "让 Codex 检查当前项目目录对应的对话，并整理任务状态。",
-              "Ask Codex to inspect conversations for this project directory and organize their task status.",
-            )}</p>
+            <h2>{isAllProjects ? text("还没有议题", "No issues yet")
+              : text("当前项目还没有议题", "This project has no issues yet")}</h2>
+            {isJiraProject && <p>{text("Jira 中分配给你的议题会同步到这里。", "Issues assigned to you in Jira will sync here.")}</p>}
             <div className="page-empty-actions">
-              <button
+              {!isJiraProject && <button
                 className="button primary"
+                type="button"
+                onClick={() => openBoardTaskEditor("todo")}
+              >
+                {text("新建议题", "Create issue")}
+              </button>}
+              {selectedProject && aiImportReadyProjectId === selectedProject.id && <button
+                className="button secondary"
                 type="button"
                 onClick={() => {
                   aiOpenThreadRequestSequenceRef.current += 1;
@@ -4076,15 +4223,8 @@ export function App() {
                   });
                 }}
               >
-                {text("导入当前项目任务状态", "Import current project task status")}
-              </button>
-              <button
-                className="button secondary"
-                type="button"
-                onClick={() => setEditor({ status: "todo" })}
-              >
-                {text("添加议题", "Add issue")}
-              </button>
+                {text("从 Codex 对话导入", "Import from Codex conversations")}
+              </button>}
             </div>
           </div>
         ) : boardView === "readme" && selectedProject ? (
@@ -4104,6 +4244,12 @@ export function App() {
             projectCreatedAt={selectedProject?.createdAt ?? null}
             isAllProjects={isAllProjects}
             tasks={tasks}
+            hierarchy={boardHierarchy.issues}
+            projectNames={isAllProjects ? projectNames : undefined}
+            queue={dashboardQueues[selectedProjectId]}
+            onQueueChange={(queue) => setDashboardQueues((current) => ({ ...current, [selectedProjectId]: queue }))}
+            recoverableTaskIds={recoverableTaskIds}
+            canClaimTask={canClaimTask}
             presentations={taskPresentations}
             currentUser={currentUser}
             animateSummary={dashboardSummaryAnimatedProjectId !== selectedProjectId}
@@ -4115,11 +4261,19 @@ export function App() {
           <IssueListView
             scrollRef={issueListRef}
             tasks={filteredTasks}
+            hierarchy={boardHierarchy.issues}
             presentations={taskPresentations}
             currentUser={currentUser}
             hasActiveFilters={hasActiveTaskFilters}
             scope={issueListScope}
             onScopeChange={setIssueListScope}
+            onClearFilters={clearTaskSearch}
+            canClearFilters={hasSearchTerms}
+            canClaim={canClaimTask}
+            onClaim={claimTask}
+            recoverableTaskIds={recoverableTaskIds}
+            onRecover={recoverTask}
+            actionPending={openingThreadTaskId !== null}
             onOpenTask={openTaskDetail}
             onOpenConversation={openTaskConversation}
             onUpdate={updateTaskProperties}
@@ -4128,6 +4282,7 @@ export function App() {
           <Suspense fallback={<div className="board-view-loading">{text("正在打开甘特图…", "Opening Gantt…")}</div>}>
             <GanttView
               tasks={filteredTasks}
+              hierarchy={boardHierarchy.issues}
               presentations={taskPresentations}
               hasActiveFilters={hasActiveTaskFilters}
               zoom={ganttZoom}
@@ -4139,7 +4294,7 @@ export function App() {
           </Suspense>
         ) : (
           <>
-          {boardGoals.length > 0 && (
+          {(boardGoals.length > 0 || rootIssue) && (
             <nav className="board-goals" aria-label={text("按目标查看执行项", "View work by goal")}>
               <button type="button" aria-pressed={!rootIssue} onClick={() => setRootIssueId(null)}>
                 {text("全部目标", "All goals")}
@@ -4147,15 +4302,42 @@ export function App() {
               {boardGoals.map(({ task, completed, total, awaitingReview, status }) => (
                 <button key={task.id} type="button" aria-pressed={rootIssueId === task.id}
                   onClick={() => setRootIssueId(task.id)}>
-                  <span>{task.externalKey ?? task.identifier}</span>
+                  <span className="board-goal-identifier">{task.externalKey ?? task.identifier}</span>
                   <strong title={task.title}>{task.title}</strong>
-                  <span>{completed}/{total}</span>
+                  <span className="board-goal-progress" aria-label={text(`已完成 ${completed}/${total} 项`, `${completed} of ${total} complete`)}>{completed}/{total}</span>
                   {status === "in_review"
                     ? <span className="board-goal-action">{text("待验收", "Ready for acceptance")}</span>
                     : awaitingReview > 0 && <span className="board-goal-action">{text(`${awaitingReview} 项待确认`, `${awaitingReview} to review`)}</span>}
                 </button>
               ))}
+              {rootIssue && (
+                <button className="board-goal-detail" type="button" onClick={() => openTaskDetail(rootIssue)}>
+                  {text("查看目标详情", "Open goal details")}
+                </button>
+              )}
             </nav>
+          )}
+          {hasSearchTerms && hasLoadedTasks && !boardHasMatches && (
+            <div className="board-search-result">
+              <span role="status">{otherTasksHaveMatches || filteredTasks.length > 0
+                ? text("主看板暂无匹配卡片，列表包含更多状态和议题。", "No matching cards on the main board. See more statuses and issues in the list.")
+                : text("当前范围内没有匹配的议题。", "No issues match in the current scope.")}</span>
+              {(otherTasksHaveMatches || filteredTasks.length > 0) && (
+                <button type="button" onClick={() => {
+                  if (!filteredTasks.length && otherTasksHaveMatches) {
+                    const tab = otherTaskTabs.find((status) => status === "archived"
+                      ? filteredArchivedTasks.length > 0 : tasksByStatus[status].length > 0);
+                    if (tab) setOtherTasksTab(tab);
+                    setOtherTasksOpen(true);
+                  } else {
+                    setIssueListScope("all");
+                    selectBoardView("list");
+                  }
+                }}>{filteredTasks.length === 0
+                  ? text("查看其他任务", "View other issues") : text("在列表中查看", "View in list")}</button>
+              )}
+              <button type="button" onClick={clearTaskSearch}>{text("清除搜索与筛选", "Clear search and filters")}</button>
+            </div>
           )}
           <div
             className={`issue-board-layout${otherTasksAvailable && otherTasksVisible ? " has-other-tasks" : ""}`}
@@ -4186,6 +4368,7 @@ export function App() {
                         hasActiveFilters={hasActiveTaskFilters}
                         restoringTaskId={restoringTaskId}
                         deletingTaskId={deletingArchivedTaskId}
+                        onOpenTask={openTaskDetail}
                         onRestore={(task) => void restoreArchivedTask(task)}
                         onDelete={setPendingArchivedTaskDelete}
                       />
@@ -4216,15 +4399,17 @@ export function App() {
                         showCover={boardDisplaySettings.cover}
                         showBody={boardDisplaySettings.body}
                         showCreatedAt={Boolean(boardDisplaySettings.createdAt)}
-                        createEnabled={!isJiraProject}
+                        createEnabled={canCreateIssue}
                         onCreateLabel={persistProjectLabel}
                         onCreate={openBoardTaskEditor}
                         onEdit={openTaskDetail}
                         onUpdate={updateTaskProperties}
-                        onComplete={(task) => moveTask(task, "done")}
+                        canClaim={canClaimTask}
                         onClaim={claimTask}
                         onClaimAll={claimTasks}
                         recoverableCount={item === "in_progress" ? recoverableTasks.length : 0}
+                        recoverableTaskIds={recoverableTaskIds}
+                        onRecover={recoverTask}
                         onRecoverAll={recoverTasks}
                         onDispatch={(task) => openTaskInThread(task, "popup")}
                         canDispatch={(task) => canRunInPopup(task.projectId, task.threadBinding)}
@@ -4265,14 +4450,11 @@ export function App() {
                     restoringTaskId={restoringTaskId}
                     deletingTaskId={deletingArchivedTaskId}
                     onTabChange={setOtherTasksTab}
-                    onCreate={isJiraProject
-                      ? undefined
-                      : openBoardTaskEditor}
+                    onCreate={canCreateIssue ? openBoardTaskEditor : undefined}
                     onRestore={(task) => void restoreArchivedTask(task)}
                     onDelete={setPendingArchivedTaskDelete}
                     onEdit={openTaskDetail}
                     onUpdate={updateTaskProperties}
-                    onComplete={(task) => moveTask(task, "done")}
                     onContextMenu={openTaskContextMenu}
                     onDragStart={startTaskDrag}
                     onDragEnd={endTaskDrag}
@@ -4498,27 +4680,50 @@ export function App() {
         </div>
       )}
 
-      {editor && (
+      {taskPlanTarget && (
+        <TaskPlanDialog
+          goal={taskPlanTarget.goal}
+          projects={projects.filter((project) => project.source !== "jira")
+            .map((project) => ({ id: project.id, name: projectNames[project.id] ?? project.name }))}
+          initialProjectId={selectedProject?.id ?? GLOBAL_PROJECT_ID}
+          temporaryProjectId={GLOBAL_PROJECT_ID}
+          onClose={() => setTaskPlanTarget(null)}
+          onCreated={({ goal, tasks: createdTasks, firstTask }) => {
+            const byId = new Map([goal, ...createdTasks].map((task) => [task.id, task]));
+            setTasks((current) => sortTasks([...current.filter((task) => !byId.has(task.id)), ...byId.values()]));
+            const addedCount = createdTasks.length + Number(!taskPlanTarget.goal);
+            setProjects((current) => current.map((project) => project.id === goal.projectId
+              ? { ...project, issueCount: project.issueCount + addedCount }
+              : project));
+            setTaskPlanTarget(null);
+            openTaskDetail(goal);
+            showToast(text(`已创建 ${createdTasks.length} 项任务`, `Created ${createdTasks.length} tasks`));
+            if (firstTask) void openTaskInThread(firstTask, canRunInPopup(goal.projectId) ? "popup" : "codex");
+          }}
+        />
+      )}
+      {editor && editorDraftKey && (
         <TaskEditor
-          key={`new-${selectedProjectId}-${editor.status}`}
+          key={editorDraftKey}
           projectId={editorProjectId}
-          projectOptions={isAllProjects ? createTargetProjects : undefined}
+          projectName={editorProjectId ? projectNames[editorProjectId] : undefined}
+          parent={editor.parent}
+          projectOptions={isAllProjects && !editor.parent ? createTargetProjects : undefined}
           onProjectChange={(projectId) => setEditor((current) => (
             current ? { ...current, projectId } : current
           ))}
           tasks={tasks.filter((task) => task.projectId === editorProjectId)}
           referenceTasks={referenceTasks.filter((task) => task.projectId === editorProjectId)}
           initialStatus={editor.status}
-          initialDraft={newTaskDraft?.projectId !== selectedProjectId
-            ? null
-            : newTaskDraft.draft}
+          initialDraft={editorDraft?.draft ?? null}
+          initialLabels={editor.parent ? inheritedLabelsForChild(editor.parent) : []}
           labels={projects.find((project) => project.id === editorProjectId)?.labels ?? []}
           currentUser={currentUser}
           developmentScan={developmentScan}
           developmentScanLoading={developmentScanLoading}
           canRunInPopup={editorProjectId !== null && canRunInPopup(editorProjectId)}
           canDraftWithAi={localAiChatAvailable}
-          onCreateWithAi={localAiChatAvailable ? (parent, status, title) => {
+          onCreateWithAi={localAiChatAvailable ? (parent, status, notes) => {
             const identifier = parent.identifier;
             setAiOpenThreadRequest({
               projectId: parent.projectId,
@@ -4526,19 +4731,19 @@ export function App() {
               composerText: text(
                 `请和我讨论要创建的子议题。等我确认后，用 taskctl 在项目 ${parent.projectId} 创建议题，初始状态为 ${status}，立即将 ${identifier} 设为父议题并核对关系。`,
                 `Discuss the child issue with me. After I confirm, use taskctl to create it in project ${parent.projectId} with status ${status}, immediately set ${identifier} as its parent, and verify the relation.`,
-              ) + (title ? `\n\n${title}` : ""),
+              ) + (notes ? `\n\n${notes}` : ""),
               requestId: ++aiOpenThreadRequestSequenceRef.current,
             });
           } : undefined}
           onCreateLabel={(label) => persistProjectLabel(label, editorProjectId ?? selectedProjectId)}
           onCancel={(draft) => {
-            setNewTaskDraft(draft ? {
-              projectId: selectedProjectId,
-              targetProjectId: editorProjectId,
-              draft,
-            } : null);
+            setNewTaskDrafts((current) => ({
+              ...current,
+              [editorDraftKey]: { targetProjectId: editorProjectId, draft },
+            }));
             setEditor(null);
           }}
+          onOpenCreatedTask={openTaskDetail}
           onSave={saveEditor}
         />
       )}

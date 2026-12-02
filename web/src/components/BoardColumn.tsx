@@ -44,10 +44,12 @@ interface BoardColumnProps {
   onCreate: (status: TaskStatus) => void;
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
-  onComplete: (task: Task) => Promise<void>;
+  canClaim: (task: Task) => boolean;
   onClaim: (task: Task) => Promise<boolean>;
   onClaimAll: (tasks: Task[]) => Promise<void>;
   recoverableCount: number;
+  recoverableTaskIds: ReadonlySet<string>;
+  onRecover: (task: Task) => Promise<void>;
   onRecoverAll: () => Promise<void>;
   onDispatch: (task: Task) => Promise<void>;
   canDispatch: (task: Task) => boolean;
@@ -84,10 +86,12 @@ export function BoardColumn({
   onCreate,
   onEdit,
   onUpdate,
-  onComplete,
+  canClaim,
   onClaim,
   onClaimAll,
   recoverableCount,
+  recoverableTaskIds,
+  onRecover,
   onRecoverAll,
   onDispatch,
   canDispatch,
@@ -102,7 +106,7 @@ export function BoardColumn({
   const { language, text } = useTaskboardI18n();
   const [claimingAll, setClaimingAll] = useState(false);
   const [recoveringAll, setRecoveringAll] = useState(false);
-  const claimableTasks = status === "todo" ? tasks.filter((task) => task.status === "todo") : [];
+  const claimableTasks = status === "todo" ? tasks.filter(canClaim) : [];
 
   async function claimAll() {
     setClaimingAll(true);
@@ -168,25 +172,27 @@ export function BoardColumn({
               <button
                 type="button"
                 className="issue-run-trigger"
-                disabled={claimingAll}
+                disabled={claimingAll || openingThreadTaskId !== null}
+                aria-busy={claimingAll}
+                title={text("将当前视图内的待办议题认领给我", "Claim the To do issues in the current view for myself")}
                 onClick={() => void claimAll()}
               >
-                {claimingAll ? text("认领中…", "Claiming…") : text("一键认领", "Claim all")}
+                {claimingAll ? text("认领中…", "Claiming…") : text(`认领 ${claimableTasks.length} 项`, `Claim ${claimableTasks.length}`)}
               </button>
             )}
             {status === "in_progress" && (
               <span title={recoverableCount === 0
                 ? text("当前范围内没有可恢复的 Codex 议题", "No Codex issues can be resumed in the current view")
-                : text("继续当前范围内议题的原 Codex 对话", "Continue the original Codex conversations in the current view")}
+                : text("继续当前视图内的原 Codex 会话，并跳过正在运行的会话", "Resume the original Codex conversations in the current view and skip active conversations")}
               >
                 <button
                   type="button"
                   className="issue-run-trigger"
-                  disabled={recoveringAll || recoverableCount === 0}
+                  disabled={recoveringAll || openingThreadTaskId !== null || recoverableCount === 0}
                   aria-busy={recoveringAll}
                   onClick={() => void recoverAll()}
                 >
-                  {recoveringAll ? text("恢复中…", "Resuming…") : text("一键恢复", "Resume all")}
+                  {recoveringAll ? text("恢复中…", "Resuming…") : text(`恢复 ${recoverableCount} 项`, `Resume ${recoverableCount}`)}
                 </button>
               </span>
             )}
@@ -229,10 +235,10 @@ export function BoardColumn({
               onCreateLabel={(label) => onCreateLabel(label, task.projectId)}
               onEdit={onEdit}
               onUpdate={onUpdate}
-              onComplete={onComplete}
-              onClaim={task.source !== "jira" ? onClaim : undefined}
+              onClaim={canClaim(task) ? onClaim : undefined}
               onDispatch={task.status === "todo" && canDispatch(task) ? onDispatch : undefined}
-              dispatchPending={openingThreadTaskId !== null}
+              onRecover={recoverableTaskIds.has(task.id) ? onRecover : undefined}
+              dispatchPending={openingThreadTaskId !== null || claimingAll}
               dispatching={openingThreadTaskId === task.id}
               onContextMenu={onContextMenu}
               onDragStart={onDragStart}

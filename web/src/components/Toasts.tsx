@@ -10,8 +10,8 @@ const toastEvent = "taskboard:toast";
 const dismissEvent = "taskboard:toast-dismiss";
 let sequence = 0;
 
-export function showToast(message: string, action?: ToastNotice["action"]) {
-  const notice: ToastNotice = { id: action ? "undo" : `notice-${++sequence}`, message, action };
+export function showToast(message: string, action?: ToastNotice["action"], id = `notice-${++sequence}`) {
+  const notice: ToastNotice = { id, message, action };
   window.dispatchEvent(new CustomEvent(toastEvent, { detail: notice }));
 }
 
