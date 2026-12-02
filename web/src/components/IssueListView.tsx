@@ -29,6 +29,8 @@ interface IssueListViewProps {
   canClearFilters: boolean;
   canClaim: (task: Task) => boolean;
   onClaim: (task: Task) => Promise<boolean>;
+  canDispatch: (task: Task) => boolean;
+  onDispatch: (task: Task) => void;
   recoverableTaskIds: ReadonlySet<string>;
   onRecover: (task: Task) => Promise<void>;
   actionPending: boolean;
@@ -61,6 +63,8 @@ export function IssueListView({
   canClearFilters,
   canClaim,
   onClaim,
+  canDispatch,
+  onDispatch,
   recoverableTaskIds,
   onRecover,
   actionPending,
@@ -155,8 +159,15 @@ export function IssueListView({
                           {presentation?.unread && <span className="task-unread-dot" role="img" aria-label={text("有未读更新", "Unread updates")} />}
                         </button>
                         <span className="issue-list-metadata" aria-label={text("议题属性", "Issue properties")}>
+                          {status === "todo" && canDispatch(task) && (
+                            <button type="button" className="issue-run-trigger" disabled={actionPending || claimingTaskId !== null}
+                              aria-label={text(`交给 AI ${displayIdentifier}`, `Send ${displayIdentifier} to AI`)}
+                              onClick={() => onDispatch(task)}>
+                              {text("交给 AI", "Send to AI")}
+                            </button>
+                          )}
                           {canClaim(task) && (
-                            <button type="button" className="issue-run-trigger" disabled={claimingTaskId !== null}
+                            <button type="button" className="issue-run-trigger" disabled={actionPending || claimingTaskId !== null}
                               aria-label={text(`认领给我 ${displayIdentifier}`, `Claim ${displayIdentifier} for myself`)}
                               onClick={async () => {
                                 setClaimingTaskId(task.id);

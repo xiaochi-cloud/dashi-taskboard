@@ -2432,9 +2432,7 @@ export function App() {
 
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
   const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
-  const detailCanRun = Boolean(detailTask
-    && ["todo", "in_progress", "blocked"].includes(detailTask.status)
-    && detailTask.relations.blockedBy.every((relation) => relation.status === "done"));
+  const detailCanRun = Boolean(detailTask && canStartIssue(detailTask));
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
     const storageKey = issueReadStorageKey(issueReadMode, task);
     const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
@@ -2761,6 +2759,7 @@ export function App() {
       ]));
     });
     if (createOptions?.runNow && failedWrites.length === 0) {
+      openTaskDetailRef.current(saved);
       await openTaskInThread(saved, canRunInPopup(saved.projectId) ? "popup" : "codex");
     }
     return failedWrites.length === 0 ? saved : null;
@@ -2768,7 +2767,13 @@ export function App() {
 
   function canClaimTask(task: Task) {
     return task.status === "todo" && !task.archivedAt && task.source !== "jira"
+      && task.relations.blockedBy.every((relation) => relation.status === "done")
       && !taskPresentations[task.id]?.processing.running;
+  }
+
+  function canStartIssue(task: Task) {
+    return !task.archivedAt && ["todo", "in_progress", "blocked"].includes(task.status)
+      && task.relations.blockedBy.every((relation) => relation.status === "done");
   }
 
   async function claimTask(task: Task) {
@@ -2797,6 +2802,7 @@ export function App() {
   async function resumeOriginalConversation(task: Task) {
     const { thread } = await dispatchIssueToCodex(task.id, undefined, issueCodexThreadIds[task.id]);
     setDispatchedAiThread(thread);
+    return thread;
   }
 
   async function recoverTask(task: Task) {
@@ -2804,8 +2810,11 @@ export function App() {
     setOpeningThreadTaskId(task.id);
     setActionError(null);
     try {
-      await resumeOriginalConversation(task);
-      showToast(text(`已在原会话继续执行 ${task.identifier}。`, `Resumed ${task.identifier} in its original conversation.`));
+      const thread = await resumeOriginalConversation(task);
+      showToast(text(`已在原会话继续执行 ${task.identifier}。`, `Resumed ${task.identifier} in its original conversation.`), {
+        label: text("查看 AI 会话", "View AI chat"),
+        run: () => openAiExecutionInPopup(thread),
+      });
     } catch (error) {
       const reason = error instanceof ApiError && error.code === "THREAD_BUSY"
         ? text("原会话正在执行。", "The original conversation is already running.")
@@ -2956,6 +2965,10 @@ export function App() {
     setDraggedTaskHeight(0);
     setDropTarget(null);
     if (!task || (taskSort !== "default" && task.status === destination)) return;
+    if (destination === "done" && displayedIssueStatus(boardHierarchy.issues, task) === "in_review") {
+      openTaskDetail(task);
+      return;
+    }
     setSettlingTaskId(task.id);
     window.setTimeout(() => {
       setSettlingTaskId((current) => current === task.id ? null : current);
@@ -3338,8 +3351,37 @@ export function App() {
         && codexProjectContextForTaskProject(projectId)?.codexProjectKind !== "remote"));
   }
 
+  function hasIssueAiWorkspace(projectId: string, binding?: CodexThreadBinding | null) {
+    if (binding?.codexProjectKind === "remote") return true;
+    if (projectId === GLOBAL_PROJECT_ID) return false;
+    return Boolean(taskboardMetadata?.mode === "cloud"
+      ? deviceWorkspacePaths[projectId]
+      : deviceWorkspacePaths[projectId] || projects.find((project) => project.id === projectId)?.workspacePath
+        || codexProjectContextForTaskProject(projectId)?.workspacePath);
+  }
+
+  function canDispatchIssueInPopup(task: Task) {
+    return canStartIssue(task) && !taskPresentations[task.id]?.processing.running
+      && canRunInPopup(task.projectId, task.threadBinding)
+      && (task.projectId === GLOBAL_PROJECT_ID || hasIssueAiWorkspace(task.projectId, task.threadBinding));
+  }
+
+  async function markDispatchedIssueInProgress(task: Task, thread: AiChatThread) {
+    // A new conversation still needs to claim the issue with its own binding.
+    if (task.status === "in_progress" || task.source === "jira" || !task.threadBinding
+      || normalizeCodexThreadId(task.threadBinding.threadId) !== thread.codexThreadId) return;
+    try {
+      const latest = await getTask(task.id);
+      if (!latest.archivedAt && latest.version === task.version) {
+        await updateTaskProperties(latest, { status: "in_progress" });
+      }
+    } catch {
+      showToast(text("AI 已开始。议题状态未同步，请刷新后查看。", "AI started. Refresh to check the issue status."));
+    }
+  }
+
   async function dispatchLocalIssue(task: Task, destination: CodexRunDestination) {
-    const { thread } = await dispatchIssueToCodex(task.id, undefined, undefined, readDispatchSettings());
+    const { thread, run } = await dispatchIssueToCodex(task.id, undefined, undefined, readDispatchSettings());
     setDispatchedAiThread(thread);
     if (destination === "popup") {
       openAiExecutionInPopup(thread);
@@ -3347,6 +3389,7 @@ export function App() {
       if (isAllProjects) openTaskDetail(task);
       openAiExecution(thread, task.threadBinding);
     }
+    if (run.status === "running" && canStartIssue(task)) await markDispatchedIssueInProgress(task, thread);
   }
 
   async function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
@@ -3356,16 +3399,7 @@ export function App() {
       if (destination === "popup") openAiExecutionInPopup(thread);
       else openAiExecution(thread, task.threadBinding);
       showToast(text("评论已交给 Codex。", "Comment sent to Codex."));
-      if (run.status === "running" && task.status !== "in_progress") {
-        try {
-          const latest = await getTask(task.id);
-          if (!latest.archivedAt && latest.status === task.status) {
-            await updateTaskProperties(latest, { status: "in_progress" });
-          }
-        } catch {
-          showToast(text("AI 已开始。议题状态未同步，请刷新后查看。", "AI started. Refresh to check the issue status."));
-        }
-      }
+      if (run.status === "running") await markDispatchedIssueInProgress(task, thread);
     } catch (error) {
       const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
         ? text(
@@ -3373,13 +3407,7 @@ export function App() {
           "The original Codex conversation is open in another window or terminal. Close it there, then retry.",
         )
         : errorMessage(error);
-      showToast(text(
-        `评论已保存，提交给 Codex 失败。${reason}`,
-        `Comment saved. Sending it to Codex failed. ${reason}`,
-      ), {
-        label: text("重试", "Retry"),
-        run: () => void dispatchTaskComment(task, comment, destination),
-      });
+      throw new Error(reason);
     }
   }
 
@@ -3936,16 +3964,6 @@ export function App() {
           <div className="header-actions">
             {localAiChatAvailable && <DispatchModelSettings />}
             {detailTask?.archivedAt && <span className="header-archive-state">{text("已归档", "Archived")}</span>}
-            {detailTask && canClaimTask(detailTask) && (
-              <button
-                className="issue-run-trigger no-drag"
-                type="button"
-                disabled={openingThreadTaskId === detailTask.id}
-                onClick={() => void claimTask(detailTask)}
-              >
-                {text("认领给我", "Claim for myself")}
-              </button>
-            )}
             {detailTask && detailCanRun && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
               && !taskPresentations[detailTask.id]?.processing.running && (
               <button
@@ -3957,22 +3975,8 @@ export function App() {
                 onClick={() => void openTaskInThread(detailTask)}
               >
                 <TaskboardIcon name="automationPlay" />
-                <span>{text("交给 Codex", "Run in Codex")}</span>
+                <span>{text("在 Codex 中运行", "Run in Codex")}</span>
               </button>
-            )}
-            {detailTask && detailCanRun && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
-              && !taskPresentations[detailTask.id]?.processing.running
-              && canRunInPopup(detailTask.projectId, detailTask.threadBinding) && (
-                <button
-                  className="issue-run-trigger no-drag"
-                  type="button"
-                  disabled={openingThreadTaskId !== null}
-                  aria-busy={openingThreadTaskId === detailTask.id}
-                  onClick={() => void openTaskInThread(detailTask, "popup")}
-                >
-                  <TaskboardIcon name="automationPlay" />
-                  <span>{text("在右下角运行", "Run in Taskboard popup")}</span>
-                </button>
             )}
             {selectedProject && (
               <ProjectAutomationMenu
@@ -4190,6 +4194,9 @@ export function App() {
             aiRunFailed={detailAiThread?.status === "failed"}
             recoverPending={openingThreadTaskId !== null}
             onRecoverAi={detailCanRun && recoverableTaskIds.has(detailTask.id) ? () => void recoverTask(detailTask) : undefined}
+            onStartAi={canDispatchIssueInPopup(detailTask) && !recoverableTaskIds.has(detailTask.id)
+              ? () => void openTaskInThread(detailTask, "popup") : undefined}
+            onClaim={canClaimTask(detailTask) ? () => claimTask(detailTask) : undefined}
             tasks={tasks.filter((task) => task.projectId === detailTask.projectId)}
             referenceTasks={referenceTasks.filter((task) => task.projectId === detailTask.projectId)}
             currentUser={currentUser}
@@ -4228,7 +4235,10 @@ export function App() {
             onPreviewAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecutionInPopup(detailAiThread)
               : undefined}
-            onDispatchComment={localAiChatAvailable && !detailTask.archivedAt ? dispatchTaskComment : undefined}
+            onDispatchComment={!detailTask.archivedAt && canRunInPopup(detailTask.projectId, detailTask.threadBinding)
+              && (detailTask.projectId === GLOBAL_PROJECT_ID || hasIssueAiWorkspace(detailTask.projectId, detailTask.threadBinding))
+              ? dispatchTaskComment : undefined}
+            preferAiComments={hasIssueAiWorkspace(detailTask.projectId, detailTask.threadBinding)}
             onCopy={(text, message) => void copyText(text, message)}
             onError={setActionError}
           />
@@ -4331,6 +4341,8 @@ export function App() {
             canClearFilters={hasSearchTerms}
             canClaim={canClaimTask}
             onClaim={claimTask}
+            canDispatch={canDispatchIssueInPopup}
+            onDispatch={(task) => void openTaskInThread(task, "popup")}
             recoverableTaskIds={recoverableTaskIds}
             onRecover={recoverTask}
             actionPending={openingThreadTaskId !== null}
@@ -4471,7 +4483,7 @@ export function App() {
                         onRecover={recoverTask}
                         onRecoverAll={recoverTasks}
                         onDispatch={(task) => openTaskInThread(task, "popup")}
-                        canDispatch={(task) => canRunInPopup(task.projectId, task.threadBinding)}
+                        canDispatch={canDispatchIssueInPopup}
                         openingThreadTaskId={openingThreadTaskId}
                         onContextMenu={openTaskContextMenu}
                         onDragStart={startTaskDrag}
@@ -4756,8 +4768,11 @@ export function App() {
               ? { ...project, issueCount: project.issueCount + addedCount }
               : project));
             setTaskPlanTarget(null);
-            openTaskDetail(goal);
-            showToast(text(`已创建 ${createdTasks.length} 项任务`, `Created ${createdTasks.length} tasks`));
+            openTaskDetail(firstTask ?? goal);
+            showToast(text(`已创建 ${createdTasks.length} 项任务`, `Created ${createdTasks.length} tasks`), firstTask ? {
+              label: text("查看目标", "View goal"),
+              run: () => openTaskDetailRef.current(goal),
+            } : undefined);
             if (firstTask) void openTaskInThread(firstTask, canRunInPopup(goal.projectId) ? "popup" : "codex");
           }}
         />
@@ -4782,6 +4797,7 @@ export function App() {
           developmentScan={developmentScan}
           developmentScanLoading={developmentScanLoading}
           canRunInPopup={editorProjectId !== null && canRunInPopup(editorProjectId)}
+          canRunAutomatically={editorProjectId !== null && hasIssueAiWorkspace(editorProjectId)}
           canDraftWithAi={localAiChatAvailable}
           onCreateWithAi={localAiChatAvailable ? (parent, status, notes) => {
             const identifier = parent.identifier;
@@ -4815,7 +4831,13 @@ export function App() {
           labels={availableLabels}
           onClose={closeContextMenu}
           onEdit={openTaskDetail}
-          onStatusChange={(task, status) => void moveTask(task, status)}
+          onStatusChange={(task, status) => {
+            if (status === "done" && displayedIssueStatus(boardHierarchy.issues, task) === "in_review") {
+              openTaskDetail(task);
+            } else {
+              void moveTask(task, status);
+            }
+          }}
           onPriorityChange={(task, nextPriority) => void updateTaskProperties(
             task,
             { priority: nextPriority },
