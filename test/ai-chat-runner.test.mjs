@@ -906,6 +906,7 @@ test("Codex turns use stdin, explicit resume ids, server-owned cwd and sanitized
     assert.deepEqual(captures[0].args, [
       "exec", "--json", "--color", "never",
       "-C", fixture.workspace,
+      "--skip-git-repo-check",
       "-s", "workspace-write",
       "-c", 'approval_policy="on-request"',
       "-c", 'approvals_reviewer="auto_review"',
@@ -923,6 +924,7 @@ test("Codex turns use stdin, explicit resume ids, server-owned cwd and sanitized
     assert.deepEqual(captures[1].args, [
       "exec", "--json", "--color", "never",
       "-C", fixture.workspace,
+      "--skip-git-repo-check",
       "-s", "workspace-write",
       "-c", 'approval_policy="on-request"',
       "-c", 'approvals_reviewer="auto_review"',

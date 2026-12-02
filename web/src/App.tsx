@@ -27,6 +27,7 @@ import {
   deleteProjectLabel as deleteProjectLabelRequest,
   deleteProject as deleteProjectRequest,
   dispatchIssueToCodex,
+  listAiChatThreads,
   getAiChatCatalog,
   getCodexThreadProgress,
   getJiraConnection,
@@ -2379,6 +2380,17 @@ export function App() {
     setOtherTasksTab(otherTaskTabs[0]);
   }, [otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
 
+  useEffect(() => {
+    if (!localAiChatAvailable || !isAllProjects) return;
+    const controller = new AbortController();
+    void listAiChatThreads(controller.signal).then((threads) => {
+      if (!controller.signal.aborted) setAiThreads(threads);
+    }).catch((error) => {
+      if (!controller.signal.aborted) console.error(error);
+    });
+    return () => controller.abort();
+  }, [localAiChatAvailable, isAllProjects, dispatchedAiThread]);
+
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
   const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
@@ -2408,6 +2420,15 @@ export function App() {
     readActivityKeys,
     tasks,
   ]);
+
+  const conversationHistory = useMemo(() => tasks.flatMap((task) =>
+    taskPresentations[task.id].conversations
+      .filter((conversation) => conversation.kind !== "agent-session"
+        && (!isAllProjects || conversation.nativeThreadId))
+      .map((conversation) => ({ task, conversation })),
+  ).sort((left, right) =>
+    right.conversation.updatedAt.localeCompare(left.conversation.updatedAt),
+  ), [tasks, taskPresentations, isAllProjects]);
 
   function selectBoardView(view: BoardView) {
     closeContextMenu();
@@ -3040,9 +3061,15 @@ export function App() {
         run: () => openAiExecution(thread, task.threadBinding),
       });
     }, (error) => {
+      const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
+        ? text(
+          "原 Codex 会话正被另一个窗口或终端占用。退出那里的会话后再重试。",
+          "The original Codex conversation is open in another window or terminal. Close it there, then retry.",
+        )
+        : errorMessage(error);
       showToast(text(
-        `评论已保存，提交给 Codex 失败。${errorMessage(error)}`,
-        `Comment saved. Sending it to Codex failed. ${errorMessage(error)}`,
+        `评论已保存，提交给 Codex 失败。${reason}`,
+        `Comment saved. Sending it to Codex failed. ${reason}`,
       ), {
         label: text("重试", "Retry"),
         run: () => dispatchTaskComment(task, comment),
@@ -4306,6 +4333,21 @@ export function App() {
         </Suspense>
       )}
 
+      {conversationHistory.length > 0 && (
+        <details className="board-conversation-history">
+          <summary>{text("对话记录", "Conversation history")} · {conversationHistory.length}</summary>
+          <ul>
+            {conversationHistory.map(({ task, conversation }) => (
+              <li key={`${task.id}:${conversation.key}`}>
+                <button type="button" onClick={() => openTaskConversation(conversation)}>
+                  <strong>{task.identifier} · {task.title}</strong>
+                  <span>{conversation.title} · {new Date(conversation.updatedAt).toLocaleString()}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <Toasts />
       </div>
     </TaskboardLanguageProvider>

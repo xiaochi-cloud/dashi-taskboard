@@ -444,6 +444,7 @@ export function TaskCard({
   const showsInlineParticipants = variant === "main"
     && task.participants.length > 0;
   const image = showCover ? firstTaskImage(task) : null;
+  const { parent, subIssues } = task.relations;
   const body = useMemo(
     () => showBody ? taskBodyText(task.description) : "",
     [showBody, task.description],
@@ -494,11 +495,6 @@ export function TaskCard({
       <div className="card-topline">
         <span className="card-reference">
           <span className="task-identifier">ID: {displayIdentifier}</span>
-          {task.relations.parent && (
-            <span className="task-identifier" title={task.relations.parent.title}>
-              {text("父议题", "Parent")}: {task.relations.parent.externalKey ?? task.relations.parent.identifier}
-            </span>
-          )}
         </span>
         {presentation.unread && <span className="task-unread-dot" aria-label={text("有未读更新", "Unread updates")} />}
         {task.status === "in_review" && onComplete && (
@@ -538,6 +534,17 @@ export function TaskCard({
       </div>
 
       <h3 id={`task-${task.id}-title`}>{task.title}</h3>
+
+      {parent && (
+        <p className="task-card-description" title={parent.title}>
+          {text("父任务", "Parent")} · {parent.externalKey ?? parent.identifier} · {parent.title}
+        </p>
+      )}
+      {subIssues.length > 0 && (
+        <p className="task-card-description">
+          {text("子任务", "Subtasks")} {subIssues.filter((child) => child.status === "done").length}/{subIssues.length}
+        </p>
+      )}
 
       {body && <p className="task-card-description">{body}</p>}
 

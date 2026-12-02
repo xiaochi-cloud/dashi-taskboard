@@ -12,7 +12,7 @@ import {
   loadSlashCommands,
   resolveAiWorkspace,
 } from "./ai-chat-catalog.mjs";
-import { CodexAppServer, CodexHostAppServer } from "./codex-app-server.mjs";
+import { CodexAppServer, CodexAppServerError, CodexHostAppServer } from "./codex-app-server.mjs";
 import {
   buildCodexArgs,
   buildCodexPrompt,
@@ -906,6 +906,18 @@ export class AiChatService {
       const resumed = await appServer.resumeThread({
         threadId: appServerThreadId,
         ...settings,
+      }).catch((error) => {
+        if (
+          error instanceof CodexAppServerError
+          && error.details?.message === `thread ${appServerThreadId} already has an active writer`
+        ) {
+          throw new ApiError(
+            409,
+            "CODEX_THREAD_IN_USE",
+            "This Codex conversation is open in another session. Close it there, then retry.",
+          );
+        }
+        throw error;
       });
       if (resumed?.thread?.id !== appServerThreadId) {
         throw new Error("Codex returned an unexpected resumed thread id");
@@ -1305,9 +1317,13 @@ export class AiChatService {
       publicError = terminalError() || "Codex reported a failed turn";
     } else if (result.exitCode !== 0) {
       status = "failed";
-      publicError = result.exitCode === null
-        ? `Codex exited due to signal ${result.signal ?? "unknown"}`
-        : `Codex exited with code ${result.exitCode}`;
+      if (result.workspaceRejected) {
+        publicError = "Codex rejected the working directory before starting the conversation.";
+      } else {
+        publicError = pendingError() || (result.exitCode === null
+          ? `Codex exited due to signal ${result.signal ?? "unknown"}`
+          : `Codex exited with code ${result.exitCode}`);
+      }
     } else if (terminalOutcome() !== "completed") {
       status = "failed";
       publicError = pendingError() || "Codex exited without reporting turn completion";

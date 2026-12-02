@@ -5433,6 +5433,59 @@ kbd {
   border-radius: 9999px;
 }
 
+.board-conversation-history {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 99;
+  max-width: calc(100vw - 32px);
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px #0002;
+}
+
+.board-conversation-history summary {
+  padding: 9px 12px;
+  cursor: pointer;
+}
+
+.ai-chat-root:has(.ai-chat-launcher) ~ .board-conversation-history {
+  bottom: 68px;
+}
+
+.board-conversation-history ul {
+  width: min(350px, calc(100vw - 34px));
+  max-height: min(320px, 50vh);
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.board-conversation-history button {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  padding: 8px;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.board-conversation-history button:hover {
+  background: var(--surface-hover);
+}
+
+.board-conversation-history button span {
+  color: var(--text-secondary);
+}
+
 /* Capsule notifications share one stack for messages and undo actions. */
 .toast-stack {
   position: fixed;

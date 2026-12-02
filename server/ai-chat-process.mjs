@@ -173,6 +173,7 @@ export function buildCodexArgs(thread, addDirectories, imagePaths = []) {
     "never",
     "-C",
     thread.origin.workspacePath,
+    "--skip-git-repo-check",
     "-s",
     permission.sandbox,
     "-c",
@@ -452,7 +453,15 @@ export function spawnCodexTurn({
       rejectCompletion(fatalError);
       return;
     }
-    resolveCompletion({ exitCode, signal });
+    const workspaceRejected = exitCode !== 0
+      && stderrBuffer.toString("utf8").includes(
+        "Not inside a trusted directory and --skip-git-repo-check was not specified.",
+      );
+    resolveCompletion({
+      exitCode,
+      signal,
+      ...(workspaceRejected ? { workspaceRejected: true } : {}),
+    });
   });
   child.stdin.on("error", () => {});
   child.stdio[3].on("error", () => {});
