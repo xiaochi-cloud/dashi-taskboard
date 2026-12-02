@@ -811,7 +811,6 @@ export function App() {
       console.error(error);
     }
   }, []);
-  const [dashboardSummaryAnimatedProjectId, setDashboardSummaryAnimatedProjectId] = useState<string | null>(null);
   const [dashboardQueues, setDashboardQueues] = useState<Partial<Record<string, DashboardQueue>>>({});
   const [ganttZoom, setGanttZoom] = useState<GanttZoom>("week");
   const [ganttHideCompleted, setGanttHideCompleted] = useState(false);
@@ -922,10 +921,6 @@ export function App() {
   const setAnnouncement = useCallback((message: string) => {
     dismissUndoToast();
     showToast(message);
-  }, []);
-
-  const markDashboardSummaryAnimationStarted = useCallback((projectId: string) => {
-    setDashboardSummaryAnimatedProjectId(projectId);
   }, []);
 
   const rememberDeviceWorkspacePath = useCallback((projectId: string, workspacePath: string) => {
@@ -1749,14 +1744,6 @@ export function App() {
   }, [selectedProjectId]);
 
   useEffect(() => {
-    if (!selectedProjectId) {
-      setDashboardSummaryAnimatedProjectId(null);
-    } else if (boardView !== "dashboard") {
-      setDashboardSummaryAnimatedProjectId(selectedProjectId);
-    }
-  }, [boardView, selectedProjectId]);
-
-  useEffect(() => {
     writeTaskFilters(filters);
   }, [filters]);
 
@@ -2489,7 +2476,6 @@ export function App() {
   );
   const mainColumnCount = Math.max(mainBoardItems.length, 1);
   const mainBoardMinWidth = (mainColumnCount * 300) + ((mainColumnCount - 1) * 24);
-  const mainBoardMaxWidth = (mainColumnCount * 400) + ((mainColumnCount - 1) * 24);
   const otherTasksColumnCount = mainColumnCount + 1;
   const otherTasksWidth = `clamp(300px, calc(${100 / otherTasksColumnCount}% - ${(36 + (mainColumnCount * 24)) / otherTasksColumnCount}px), 400px)`;
   const otherTaskTabs = boardDisplaySettings.sidebarStatuses;
@@ -3751,6 +3737,7 @@ export function App() {
                     setProjectMenuOpen((current) => !current);
                   }}
                 >
+                  <span className="header-project-mark"><LinearIcon name="folder" /></span>
                   <span className="project-name">{headerProjectName}</span>
                   <TaskboardIcon className="project-switcher-chevron" name="dropdown" />
                 </button>
@@ -3933,7 +3920,7 @@ export function App() {
             )}
             {canPlanTasks && (
               <button
-                className="issue-run-trigger no-drag"
+                className="issue-run-trigger plan-task-trigger no-drag"
                 type="button"
                 onClick={() => setTaskPlanTarget({ goal: planGoal })}
               >
@@ -3956,7 +3943,7 @@ export function App() {
         </header>
 
         {selectedProjectId && !detailTask && <div className="board-toolbar">
-          <div className="view-tabs" aria-label={text("看板视图", "Board views")}>
+          <nav className="view-tabs" aria-label={text("看板视图", "Board views")}>
             <button
               className={`view-tab${boardView === "dashboard" ? " active" : ""}`}
               type="button"
@@ -3999,7 +3986,7 @@ export function App() {
                 {text("项目文档", "Project Docs")}
               </button>
             )}
-          </div>
+          </nav>
           {(boardView === "issues" || boardView === "list" || boardView === "gantt") && <div className="toolbar-tools">
             <RootIssueFilter
               roots={rootIssues}
@@ -4258,8 +4245,6 @@ export function App() {
             canClaimTask={canClaimTask}
             presentations={taskPresentations}
             currentUser={currentUser}
-            animateSummary={dashboardSummaryAnimatedProjectId !== selectedProjectId}
-            onSummaryAnimationStart={markDashboardSummaryAnimationStarted}
             onOpenTask={openTaskDetail}
             onOpenConversation={openTaskConversation}
           />
@@ -4351,7 +4336,6 @@ export function App() {
             style={{
               "--main-column-count": mainColumnCount,
               "--main-board-min-width": `${mainBoardMinWidth}px`,
-              "--main-board-max-width": `${mainBoardMaxWidth}px`,
               "--other-tasks-width": otherTasksWidth,
             } as CSSProperties}
           >

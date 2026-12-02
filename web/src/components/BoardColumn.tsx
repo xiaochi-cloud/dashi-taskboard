@@ -159,9 +159,8 @@ export function BoardColumn({
           <span className={`column-status-icon status-icon-${details.tone}`}>
             <StatusIcon status={status} color="var(--column-status-color)" size={14} />
           </span>
-          <h2 id={`column-${status}`}>
-            {label}{tasks.length > 0 ? ` ${tasks.length}` : ""}
-          </h2>
+          <h2 id={`column-${status}`}>{label}</h2>
+          <span className="column-count">{tasks.length}</span>
           {status === "in_progress" && tasks.length > 0 && (
             <span className="column-running-count">{text(`正在执行 ${runningCount}`, `Running ${runningCount}`)}</span>
           )}
