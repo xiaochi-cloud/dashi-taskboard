@@ -109,6 +109,7 @@ interface TaskEditorProps {
   developmentScan: DevelopmentScan;
   developmentScanLoading: boolean;
   canRunInPopup: boolean;
+  onCreateWithAi?: (parent: Task, status: TaskStatus, title: string) => void;
   onCreateLabel: (label: string) => Promise<void>;
   onCancel: (draft: NewTaskEditorDraft | null) => void;
   onSave: (
@@ -168,6 +169,7 @@ export function TaskEditor({
   developmentScan,
   developmentScanLoading,
   canRunInPopup,
+  onCreateWithAi,
   onCreateLabel,
   onCancel,
   onSave,
@@ -762,6 +764,19 @@ export function TaskEditor({
             </button>
             <input ref={attachmentInputRef} type="file" multiple hidden onChange={(event) => { if (event.currentTarget.files) descriptionComposerRef.current?.addFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
             <div className="dialog-actions">
+              {selectedParent && onCreateWithAi && (
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    cancelEditor();
+                    onCreateWithAi(selectedParent, status, title.trim());
+                  }}
+                >
+                  {text("和 AI 对话创建", "Create with AI chat")}
+                </button>
+              )}
               <div className="create-more-control">
                 <span>{text("创建更多", "Create more")}</span>
                 <button
