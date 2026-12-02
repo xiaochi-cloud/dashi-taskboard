@@ -463,7 +463,7 @@ export function TaskDetail({
       referenceTasks,
     ),
   );
-  const [changeStatusToTodo, setChangeStatusToTodo] = useState(false);
+  const [changeStatusToTodo, setChangeStatusToTodo] = useState(true);
   const [commentDestination, setCommentDestination] = useState<CodexRunDestination | "save">("popup");
   const canDispatchComment = Boolean(onDispatchComment)
     && (changeStatusToTodo || !["backlog", "done", "canceled"].includes(currentTask.status));
@@ -514,7 +514,7 @@ export function TaskDetail({
     }
     if (taskChanged) {
       setEditingDescription(false);
-      setChangeStatusToTodo(false);
+      setChangeStatusToTodo(true);
     }
   }, [task]);
 
@@ -915,13 +915,13 @@ export function TaskDetail({
         ? current.map((item) => item.id === nextComment.id ? nextComment : item)
         : [...current, nextComment]);
       setCommentSegments(createInlineMediaSegments());
+      setChangeStatusToTodo(true);
       if (commentAttachmentInputRef.current) commentAttachmentInputRef.current.value = "";
       let relationAnchor = await getTask(currentTask.id);
       if (changeStatusToTodo && relationAnchor.status !== "todo") {
         const saved = await onUpdate(relationAnchor, { status: "todo" });
         setCurrentTask(saved);
         relationAnchor = saved;
-        setChangeStatusToTodo(false);
       }
       if (canDispatchComment && commentDestination !== "save") {
         onDispatchComment?.(relationAnchor, nextComment, commentDestination);
