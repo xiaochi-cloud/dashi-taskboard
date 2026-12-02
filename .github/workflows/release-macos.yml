@@ -50,13 +50,13 @@ jobs:
             echo "发布标签必须是首次创建，不能删除或强制更新。" >&2
             exit 1
           fi
-          git fetch --no-tags origin main
+          git fetch --no-tags origin master
           TAG_COMMIT="$(git rev-parse "$RELEASE_TAG^{}")"
           if [[ "$TAG_COMMIT" != "$GITHUB_SHA" ]]; then
             echo "标签提交与当前工作流提交不一致。" >&2
             exit 1
           fi
-          git merge-base --is-ancestor "$TAG_COMMIT" origin/main
+          git merge-base --is-ancestor "$TAG_COMMIT" origin/master
 
           REMOTE_TAG_COMMIT="$(git ls-remote origin "refs/tags/$RELEASE_TAG^{}" | awk 'NR == 1 { print $1 }')"
           if [[ -z "$REMOTE_TAG_COMMIT" ]]; then

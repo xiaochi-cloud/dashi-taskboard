@@ -2,9 +2,12 @@ name: Check
 
 on:
   pull_request:
+    branches:
+      - master
   push:
     branches:
-      - main
+      - develop
+      - master
   workflow_dispatch:
 
 permissions:
@@ -47,7 +50,7 @@ jobs:
           NODE
       - name: Reuse successful PR Check for the exact tested merge tree
         id: scope
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref_name == 'master'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,11 +63,11 @@ jobs:
           if ! MAIN_COMMIT="$(gh api \
             --header "$API_VERSION_HEADER" \
             "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA")"; then
-            echo "无法读取 main 提交；运行完整 Check。"
+            echo "无法读取 master 提交；运行完整 Check。"
             exit 0
           fi
           if [[ "$(jq -r '.parents | length' <<< "$MAIN_COMMIT")" != "2" ]]; then
-            echo "main 提交不是标准二父 merge；运行完整 Check。"
+            echo "master 提交不是标准二父 merge；运行完整 Check。"
             exit 0
           fi
 
@@ -72,7 +75,7 @@ jobs:
           BASE_SHA="$(jq -r '.parents[0].sha // empty' <<< "$MAIN_COMMIT")"
           PR_HEAD_SHA="$(jq -r '.parents[1].sha // empty' <<< "$MAIN_COMMIT")"
           if [[ -z "$MAIN_TREE_SHA" || -z "$BASE_SHA" || -z "$PR_HEAD_SHA" ]]; then
-            echo "main merge 元数据不完整；运行完整 Check。"
+            echo "master merge 元数据不完整；运行完整 Check。"
             exit 0
           fi
 
@@ -179,7 +182,7 @@ jobs:
              (.checked_sha | type == "string" and length > 0) and
              (.checked_tree | type == "string" and length > 0)' \
             "$ATTESTATION_PATH" >/dev/null; then
-            echo "tested-tree 证据与 main merge 的 base/head 不一致；运行完整 Check。"
+            echo "tested-tree 证据与 master merge 的 base/head 不一致；运行完整 Check。"
             exit 0
           fi
           CHECKED_SHA="$(jq -r '.checked_sha' "$ATTESTATION_PATH")"
@@ -204,12 +207,12 @@ jobs:
              .parents[0].sha == $base and
              .parents[1].sha == $head' \
             <<< "$CHECKED_COMMIT" >/dev/null; then
-            echo "PR Check 的 tested merge 与最终 main merge 不同；运行完整 Check。"
+            echo "PR Check 的 tested merge 与最终 master merge 不同；运行完整 Check。"
             exit 0
           fi
           CHECKED_TREE_SHA="$(jq -r '.tree.sha // empty' <<< "$CHECKED_COMMIT")"
           if [[ "$ATTESTED_TREE_SHA" != "$CHECKED_TREE_SHA" || "$CHECKED_TREE_SHA" != "$MAIN_TREE_SHA" ]]; then
-            echo "tested-tree 证据、GitHub merge commit 与 main tree 不一致；运行完整 Check。"
+            echo "tested-tree 证据、GitHub merge commit 与 master tree 不一致；运行完整 Check。"
             exit 0
           fi
 
@@ -263,7 +266,7 @@ jobs:
   macos-launcher:
     name: macOS launcher
     needs: main-check-scope
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs['main-check-scope'].outputs.run_full != 'false') && (github.event_name != 'pull_request' || needs['main-check-scope'].outputs.run_native != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || (github.ref_name == 'master' && needs['main-check-scope'].outputs.run_full != 'false')) && (github.event_name != 'pull_request' || needs['main-check-scope'].outputs.run_native != 'false') }}
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -306,7 +309,7 @@ jobs:
   windows-launcher:
     name: Windows x64 launcher
     needs: main-check-scope
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs['main-check-scope'].outputs.run_full != 'false') && (github.event_name != 'pull_request' || needs['main-check-scope'].outputs.run_native != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || (github.ref_name == 'master' && needs['main-check-scope'].outputs.run_full != 'false')) && (github.event_name != 'pull_request' || needs['main-check-scope'].outputs.run_native != 'false') }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -340,7 +343,7 @@ jobs:
   linux-launcher:
     name: Ubuntu 24.04 x64 launcher
     needs: main-check-scope
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs['main-check-scope'].outputs.run_full != 'false') && (github.event_name != 'pull_request' || needs['main-check-scope'].outputs.run_native != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || (github.ref_name == 'master' && needs['main-check-scope'].outputs.run_full != 'false')) && (github.event_name != 'pull_request' || needs['main-check-scope'].outputs.run_native != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

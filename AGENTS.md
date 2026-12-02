@@ -31,7 +31,7 @@ Use this workflow when the user asks to process Taskboard work.
 - Group closely related issues in one conversation and worktree when they share the same feature chain and this reduces duplicate work or merge conflicts.
 - Run independent work in parallel when the paths do not conflict. Queue conflict-prone work and keep it visible.
 - Research, triage, replies, and other work that does not change code normally do not need a worktree.
-- For code changes, start from verified current `origin/main`, create a feature branch, and use a worktree. Never implement directly on `main`.
+- Use `develop` for development and `master` for formal delivery. Start from verified current `origin/develop`. Use isolated worktrees for concurrent changes, then integrate them into `develop`. Keep temporary branches local and merge completed work from `develop` into `master`.
 - Every newly dispatched task conversation uses the same model and reasoning level as the coordinating conversation.
 - Bind each claimed issue to the actual conversation, branch, and worktree used for it, and record the grouping decision in the issue.
 
@@ -132,14 +132,14 @@ Use this review classification:
 - File count and UI file location do not determine review level. Use blast radius and failure cost.
 - Skipping GPT-6 Pro for a low-risk change is the expected path, not an exception that needs extra justification.
 - Before starting GPT-6 Pro, obtain the user's confirmation from the working demo, then use a stable PR head based on the current merge wave. Submit only the public PR URL, exact head SHA, and the instruction to review implementation correctness and real bugs without over-design or over-defense.
-- If main advances after GPT-6 Pro, repeat GPT-6 Pro only when the integration changes reviewed functional logic or creates a real overlapping risk. A conflict-free merge commit or trivial targeted fix uses Agent review and direct-path verification.
+- If `master` advances after GPT-6 Pro, repeat GPT-6 Pro only when the integration changes reviewed functional logic or creates a real overlapping risk. A conflict-free merge commit or trivial targeted fix uses Agent review and direct-path verification.
 
 ## 7. CI and integration waves
 
 - Use one PR for a coherent group of small issues. Do not create one PR per issue when the changes share a feature chain and can be reviewed and accepted together.
 - Establish a merge wave before review starts. Keep its base stable while independent PRs run CI and GPT-6 Pro in parallel, then merge them in a planned conflict order.
 - Do not merge an early low-priority PR when doing so will force several active related PRs to update their base, rerun packaging, and invalidate exact-head review. Urgent blockers are the exception.
-- After main advances, update only PRs that are actually conflicting, not mergeable, or affected by overlapping behavior. Do not mechanically merge main into every open branch.
+- After `master` advances, update only PRs that are actually conflicting, not mergeable, or affected by overlapping behavior. Do not mechanically merge `master` into every open branch.
 - Local validation should be focused. Let PR CI provide the broad repository check. Do not duplicate a successful full CI run with the same full local packaging unless the direct task path requires the local artifact.
 - Avoid duplicate branch `push` and `pull_request` CI for the same SHA. Workflow owners should use branch filters and concurrency cancellation so superseded or duplicate runs do not consume both macOS and Windows builders.
 - Use path-aware CI when available: Web-only, documentation, CSS, and copy changes use the fast lane; platform packaging runs only for Launcher, bundle, platform, updater, release, or final integration changes.
@@ -162,8 +162,8 @@ Use this review classification:
 
 ## 9. Merge and clean up
 
-- Merge only reviewed and authorized PRs into `main`. Do not merge unrelated open PRs.
-- Confirm the accepted commit is present on remote `main`.
+- Merge only reviewed and authorized changes from `develop` into `master`. Do not merge unrelated open PRs.
+- Confirm the accepted commit is present on remote `master`.
 - After merge, remove the merged worktree, local feature branch, remote feature branch, and disposable files from that task.
 - Preserve all task conversations for traceability. Do not archive or delete them.
 - Do not touch unrelated dirty worktrees, branches, files, or active sessions.
@@ -189,7 +189,7 @@ A requested batch is complete only when:
 - all eligible `todo` items are handled;
 - no item is unexpectedly left in `in_progress`;
 - explicit waiting items are reported;
-- included PRs are reviewed and merged into `main`;
+- included changes are reviewed and merged from `develop` into `master`;
 - changed issues are in `in_review`, not `done`;
 - the injected Codex App shows the latest status;
 - merged worktrees and feature branches are cleaned up;
