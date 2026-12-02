@@ -1,4 +1,4 @@
-import type { DragEvent } from "react";
+import { useState, type DragEvent } from "react";
 import type { BoardIssue } from "../boardHierarchy";
 import { useTaskCardDragPreview } from "../useTaskCardDragPreview";
 import type { ActorIdentity, Task, TaskDraft, TaskStatus } from "../types";
@@ -45,7 +45,10 @@ interface BoardColumnProps {
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
   onComplete: (task: Task) => Promise<void>;
-  onClaim: (task: Task) => Promise<void>;
+  onClaim: (task: Task) => Promise<boolean>;
+  onClaimAll: (tasks: Task[]) => Promise<void>;
+  recoverableCount: number;
+  onRecoverAll: () => Promise<void>;
   onDispatch: (task: Task) => Promise<void>;
   canDispatch: (task: Task) => boolean;
   openingThreadTaskId: string | null;
@@ -83,6 +86,9 @@ export function BoardColumn({
   onUpdate,
   onComplete,
   onClaim,
+  onClaimAll,
+  recoverableCount,
+  onRecoverAll,
   onDispatch,
   canDispatch,
   openingThreadTaskId,
@@ -94,6 +100,27 @@ export function BoardColumn({
   onOpenConversation,
 }: BoardColumnProps) {
   const { language, text } = useTaskboardI18n();
+  const [claimingAll, setClaimingAll] = useState(false);
+  const [recoveringAll, setRecoveringAll] = useState(false);
+  const claimableTasks = status === "todo" ? tasks.filter((task) => task.status === "todo") : [];
+
+  async function claimAll() {
+    setClaimingAll(true);
+    try {
+      await onClaimAll(claimableTasks);
+    } finally {
+      setClaimingAll(false);
+    }
+  }
+
+  async function recoverAll() {
+    setRecoveringAll(true);
+    try {
+      await onRecoverAll();
+    } finally {
+      setRecoveringAll(false);
+    }
+  }
   const details = STATUS_DETAILS[status];
   const label = taskStatusLabel(language, status);
   const runningCount = status === "in_progress"
@@ -135,17 +162,41 @@ export function BoardColumn({
             <span className="column-running-count">{text(`正在执行 ${runningCount}`, `Running ${runningCount}`)}</span>
           )}
         </div>
-        {createEnabled && (
+        {(createEnabled || claimableTasks.length > 0 || claimingAll || recoverableCount > 0 || recoveringAll) && (
           <div className="column-actions">
-            <button
-              type="button"
-              className="icon-button add-task-button"
-              onClick={() => onCreate(status)}
-              aria-label={text(`在${label}中新建议题`, `Create issue in ${label}`)}
-              title={text(`添加到${label}`, `Add to ${label}`)}
-            >
-              <PlusIcon color="var(--column-status-color)" size={12} />
-            </button>
+            {(claimableTasks.length > 0 || claimingAll) && (
+              <button
+                type="button"
+                className="issue-run-trigger"
+                disabled={claimingAll}
+                onClick={() => void claimAll()}
+              >
+                {claimingAll ? text("认领中…", "Claiming…") : text("一键认领", "Claim all")}
+              </button>
+            )}
+            {(recoverableCount > 0 || recoveringAll) && (
+              <button
+                type="button"
+                className="issue-run-trigger"
+                disabled={recoveringAll}
+                aria-busy={recoveringAll}
+                title={text("继续当前范围内议题的原 Codex 对话", "Continue the original Codex conversations in the current view")}
+                onClick={() => void recoverAll()}
+              >
+                {recoveringAll ? text("恢复中…", "Resuming…") : text("一键恢复", "Resume all")}
+              </button>
+            )}
+            {createEnabled && (
+              <button
+                type="button"
+                className="icon-button add-task-button"
+                onClick={() => onCreate(status)}
+                aria-label={text(`在${label}中新建议题`, `Create issue in ${label}`)}
+                title={text(`添加到${label}`, `Add to ${label}`)}
+              >
+                <PlusIcon color="var(--column-status-color)" size={12} />
+              </button>
+            )}
           </div>
         )}
       </header>
