@@ -2257,6 +2257,7 @@ async function startTaskConversationViaCdp(cdp, executionContextId, request) {
       const turn = await call("turn/start", {
         threadId,
         input: [{ type: "text", text: instruction }],
+        effort: request.reasoningEffort,
       });
       if (!turn?.turn?.id) throw new Error("Codex did not provide a task turn ID");
     } catch (error) {

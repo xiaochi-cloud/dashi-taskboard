@@ -2220,10 +2220,14 @@ export function createTaskboardServer(options = {}) {
         const taskId = decodeRouteSegment(aiIssueDispatchRoute[1], "Task id");
         const body = await readJson(request);
         assertPlainObject(body);
-        assertAllowedKeys(body, new Set(["commentId", "resumeThreadId", "model"]));
+        assertAllowedKeys(body, new Set(["commentId", "resumeThreadId", "model", "reasoningEffort"]));
         const commentId = parseAiSetting(body.commentId, "commentId", 128);
         const resumeThreadId = parseAiSetting(body.resumeThreadId, "resumeThreadId", 256);
         const model = parseAiSetting(body.model, "model", 128);
+        const reasoningEffort = parseAiSetting(body.reasoningEffort, "reasoningEffort", 32);
+        if (reasoningEffort && !model) {
+          throw new ApiError(400, "INVALID_FIELD", "'reasoningEffort' requires 'model'");
+        }
         const cloud = Boolean((await cloudConfig.read()).remoteUrl);
         const task = cloud
           ? (await readCloudJson(`/api/tasks/${encodeURIComponent(taskId)}`)).task
@@ -2260,7 +2264,7 @@ export function createTaskboardServer(options = {}) {
           taskctlCommand = issueTaskctlCommand(issueRuntimePath);
         }
         return sendJson(response, 202, await aiChat.dispatchIssue(
-          task, comment, target, Boolean(commentId), resumeThreadId, taskctlCommand, model,
+          task, comment, target, Boolean(commentId), resumeThreadId, taskctlCommand, { model, reasoningEffort },
         ));
       }
 

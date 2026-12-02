@@ -1346,6 +1346,7 @@
           instruction: prompt,
           title,
           model: payload.model,
+          reasoningEffort: payload.reasoningEffort,
         }, 60_000);
         postToFrame({ type: "taskboard:thread-started", payload: { taskId } });
         await openThread({

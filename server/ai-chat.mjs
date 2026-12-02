@@ -272,7 +272,8 @@ export class AiChatService {
     }
   }
 
-  dispatchIssue(task, comment, target, isCommentDispatch, resumeThreadId, taskctlCommand, model) {
+  dispatchIssue(task, comment, target, isCommentDispatch, resumeThreadId, taskctlCommand, settings = {}) {
+    const { model, reasoningEffort } = settings;
     const dispatch = (this.issueDispatches.get(task.id) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
@@ -307,6 +308,7 @@ export class AiChatService {
             issueId: task.id,
             title: task.title.slice(0, 160),
             model,
+            reasoningEffort,
           }, resolved);
           if (codexThreadId) {
             thread = this.database.updateAiChatThread(thread.id, { codexThreadId });
@@ -345,9 +347,13 @@ export class AiChatService {
         if (this.#threadIsActive(thread)) {
           throw new ApiError(409, "THREAD_BUSY", "The issue has a running Codex turn");
         }
-        const dispatchModel = model
-          ? this.#resolveModel(await this.getCatalog(task.projectId, resolved, target), model)
-          : undefined;
+        let dispatchSettings;
+        if (model) {
+          const selectedModel = this.#resolveModel(await this.getCatalog(task.projectId, resolved, target), model);
+          const effort = reasoningEffort ?? selectedModel.defaultReasoningEffort;
+          this.#validateReasoningEffort(selectedModel, effort);
+          dispatchSettings = { model, reasoningEffort: effort };
+        }
         const prompt = buildCodexPrompt(thread, { message }, this.manageTaskboardSkillPath);
         // Bound local runs must use the desktop host that owns the conversation.
         const useNativeLocalThread = Boolean(codexThreadId)
@@ -366,7 +372,7 @@ export class AiChatService {
           nativeTitle: codexThreadId ? undefined : `${task.title}（${task.identifier}）`,
           releaseToCodex: appServer === this.appServer,
           preserveThreadSettings: useNativeLocalThread || Boolean(resumeThreadId),
-          dispatchModel,
+          dispatchSettings,
           requireIdleThread: Boolean(resumeThreadId),
           userInput: [{ type: "text", text: prompt }],
           userEvent: {
@@ -374,11 +380,8 @@ export class AiChatService {
             ...(isCommentDispatch ? { data: { taskboardCommentId: comment.id } } : {}),
           },
         });
-        if (dispatchModel && thread.model !== dispatchModel.slug) {
-          this.database.updateAiChatThread(thread.id, {
-            model: dispatchModel.slug,
-            reasoningEffort: dispatchModel.defaultReasoningEffort,
-          });
+        if (dispatchSettings && (thread.model !== model || thread.reasoningEffort !== dispatchSettings.reasoningEffort)) {
+          this.database.updateAiChatThread(thread.id, dispatchSettings);
         }
         return { thread: this.getThread(thread.id), run };
       });
@@ -983,7 +986,7 @@ export class AiChatService {
     nativeTitle,
     releaseToCodex = false,
     preserveThreadSettings = false,
-    dispatchModel,
+    dispatchSettings,
     requireIdleThread = false,
     temporaryDirectory = null,
   }) {
@@ -1058,10 +1061,8 @@ export class AiChatService {
       const started = await appServer.startTurn({
         threadId: appServerThreadId,
         input: userInput,
-        ...(dispatchModel
-          ? { model: dispatchModel.slug, ...(dispatchModel.defaultReasoningEffort
-            ? { effort: dispatchModel.defaultReasoningEffort }
-            : {}) }
+        ...(dispatchSettings
+          ? { model: dispatchSettings.model, effort: dispatchSettings.reasoningEffort || undefined }
           : preserveThreadSettings ? {} : { effort: thread.reasoningEffort }),
       });
       const turnId = started?.turn?.id;

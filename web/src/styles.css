@@ -1062,6 +1062,29 @@ kbd {
   font-size: 12px;
 }
 
+.dispatch-effort {
+  margin-top: 14px;
+}
+
+.dispatch-effort-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dispatch-effort-heading output {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.dispatch-effort input {
+  display: block;
+  width: 100%;
+  height: 26px;
+  margin: 4px 0 0;
+  accent-color: var(--accent);
+}
+
 .dispatch-model-settings .issue-run-trigger {
   display: block;
   max-width: 180px;
