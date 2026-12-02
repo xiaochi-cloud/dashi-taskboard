@@ -1112,13 +1112,13 @@ export function TaskDetail({
   const deliveryComments = showDelivery
     ? comments.filter((comment) => !lastReopenedAt || comment.createdAt >= lastReopenedAt)
     : [];
-  const reviewSubmission = showDelivery ? taskActivities.findLast((activity) => (
+  const reviewSubmission = showDelivery ? taskActivities.filter((activity) => (
     activity.actorType === "agent" && (!lastReopenedAt || activity.createdAt >= lastReopenedAt)
     && activity.changes.some((change) => change.field === "status" && change.after === "in_review")
-  )) : undefined;
-  const deliveryComment = deliveryComments.findLast((comment) => DELIVERY_HEADING.test(comment.body))
-    ?? deliveryComments.findLast((comment) => reviewSubmission && comment.authorType === "agent"
-      && comment.authorId === reviewSubmission.actorId && comment.createdAt <= reviewSubmission.createdAt);
+  )).at(-1) : undefined;
+  const deliveryComment = deliveryComments.filter((comment) => DELIVERY_HEADING.test(comment.body)).at(-1)
+    ?? deliveryComments.filter((comment) => reviewSubmission && comment.authorType === "agent"
+      && comment.authorId === reviewSubmission.actorId && comment.createdAt <= reviewSubmission.createdAt).at(-1);
   const { threadBinding, legacyLocalThreadId } = currentTask;
   const viewDeliveryChat = onOpenAiRun ?? (threadBinding
     ? () => onOpenThread(threadBinding)
