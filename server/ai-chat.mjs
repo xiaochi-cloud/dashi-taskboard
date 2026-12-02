@@ -67,6 +67,21 @@ function appServerThreadSettings(thread, resolved) {
   };
 }
 
+async function nativeProjectForWorkspace(appServer, workspacePath) {
+  let match;
+  let cursor = null;
+  do {
+    const page = await appServer.request("project/list", { cursor, limit: 100 });
+    for (const project of page.data ?? []) {
+      if (!project.roots?.some((root) => root.path === workspacePath)) continue;
+      if (match) return undefined;
+      match = project.id;
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  return match;
+}
+
 function codexTargetFromOrigin(origin) {
   if (
     origin?.codexProjectKind !== "remote"
@@ -264,10 +279,17 @@ export class AiChatService {
           throw new ApiError(409, "THREAD_BUSY", "The issue has a running Codex turn");
         }
         const prompt = buildCodexPrompt(thread, { message }, this.manageTaskboardSkillPath);
+        const appServer = this.#runtimeForTarget(resolved).appServer;
+        const nativeProjectId = !thread.codexThreadId && appServer === this.appServer
+          ? await nativeProjectForWorkspace(appServer, resolved.workspacePath).catch(() => undefined)
+          : undefined;
         const run = await this.#startAppServerRun({
           thread,
           resolved,
-          appServer: this.#runtimeForTarget(resolved).appServer,
+          appServer,
+          nativeProjectId,
+          nativeTitle: codexThreadId ? undefined : `${task.title}（${task.identifier}）`,
+          releaseToCodex: appServer === this.appServer,
           userInput: [{ type: "text", text: prompt }],
           userEvent: {
             content: message,
@@ -873,6 +895,9 @@ export class AiChatService {
     appServer,
     userInput,
     userEvent,
+    nativeProjectId,
+    nativeTitle,
+    releaseToCodex = false,
     temporaryDirectory = null,
   }) {
     const settings = appServerThreadSettings(thread, resolved);
@@ -886,7 +911,10 @@ export class AiChatService {
         throw new Error("Codex returned an unexpected resumed thread id");
       }
     } else {
-      const started = await appServer.startThread(settings);
+      const started = await appServer.startThread({
+        ...settings,
+        ...(nativeProjectId ? { projectId: nativeProjectId } : {}),
+      });
       appServerThreadId = started?.thread?.id;
       if (typeof appServerThreadId !== "string" || !appServerThreadId) {
         throw new Error("Codex did not provide a thread id");
@@ -915,6 +943,8 @@ export class AiChatService {
       appServerChild: appServer === this.appServer ? appServer.child : undefined,
       appServerThreadId,
       turnId: null,
+      nativeTitle,
+      releaseToCodex,
       interrupted: false,
       temporaryDirectory,
       resolveCompletion,
@@ -1182,6 +1212,17 @@ export class AiChatService {
     if (status === "interrupted") publicError = "Interrupted";
     if (status === "failed") publicError = cappedError(error) || "Codex turn failed";
     try {
+      if (active.nativeTitle && status === "completed") {
+        await active.appServer.request("thread/name/set", {
+          threadId: active.appServerThreadId,
+          name: active.nativeTitle,
+        }).catch(() => {});
+      }
+      if (active.releaseToCodex && status !== "interrupted") {
+        await active.appServer.request("thread/unsubscribe", {
+          threadId: active.appServerThreadId,
+        }).catch(() => {});
+      }
       if (status === "failed") {
         const errorEvent = this.database.insertAiChatEvent({
           threadId: active.threadId,

@@ -1696,7 +1696,7 @@ export function TaskDetail({
               </button>
               {onOpenAiRun && (
                 <button className="detail-open-thread-action" type="button" onClick={onOpenAiRun}>
-                  {text("查看 Codex 执行", "View Codex run")}
+                  {text("在 Codex 中查看", "View in Codex")}
                 </button>
               )}
               {currentTask.externalUrl && (

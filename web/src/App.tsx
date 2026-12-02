@@ -2380,7 +2380,7 @@ export function App() {
   }, [otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
 
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
-  const detailAiThreadId = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0]?.id : undefined;
+  const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
     const storageKey = issueReadStorageKey(issueReadMode, task);
     const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
@@ -2995,11 +2995,8 @@ export function App() {
       return;
     }
     if (conversation.kind === "local-ai" && conversation.aiThreadId) {
-      aiOpenThreadRequestSequenceRef.current += 1;
-      setAiOpenThreadRequest({
-        threadId: conversation.aiThreadId!,
-        requestId: aiOpenThreadRequestSequenceRef.current,
-      });
+      const thread = aiThreads.find((candidate) => candidate.id === conversation.aiThreadId);
+      if (thread) openAiExecution(thread, conversation.threadBinding);
       return;
     }
     if (conversation.threadBinding) {
@@ -3009,24 +3006,38 @@ export function App() {
     }
   }
 
-  function openDispatchedAiThread(threadId: string) {
+  function openAiExecution(thread: AiChatThread, binding?: CodexThreadBinding | null) {
+    const threadId = normalizeCodexThreadId(thread.codexThreadId);
+    if (threadId && binding && normalizeCodexThreadId(binding.threadId) === threadId) {
+      openThread({ ...binding, threadId });
+      return;
+    }
+    const { codexProjectKind, codexProjectId, codexHostId, workspacePath } = thread.origin;
+    if (threadId && codexProjectKind !== "remote") {
+      openLegacyLocalThread(threadId);
+      return;
+    }
+    if (threadId && codexProjectKind === "remote" && codexProjectId && codexHostId) {
+      openThread({ threadId, codexProjectKind, codexProjectId, codexHostId, workspacePath });
+      return;
+    }
     aiOpenThreadRequestSequenceRef.current += 1;
-    setAiOpenThreadRequest({ threadId, requestId: aiOpenThreadRequestSequenceRef.current });
+    setAiOpenThreadRequest({ threadId: thread.id, requestId: aiOpenThreadRequestSequenceRef.current });
   }
 
   async function dispatchStandaloneIssue(task: Task) {
     const { thread } = await dispatchIssueToCodex(task.id);
     if (isAllProjects) openTaskDetail(task);
     setDispatchedAiThread(thread);
-    openDispatchedAiThread(thread.id);
+    openAiExecution(thread, task.threadBinding);
   }
 
   function dispatchTaskComment(task: Task, comment: { id: string }) {
     void dispatchIssueToCodex(task.id, comment.id).then(({ thread }) => {
       setDispatchedAiThread(thread);
       showToast(text("评论已交给 Codex。", "Comment sent to Codex."), {
-        label: text("查看执行", "View run"),
-        run: () => openDispatchedAiThread(thread.id),
+        label: text("在 Codex 中查看", "View in Codex"),
+        run: () => openAiExecution(thread, task.threadBinding),
       });
     }, (error) => {
       showToast(text(
@@ -3799,8 +3810,8 @@ export function App() {
             onOpenThread={openThread}
             onOpenLegacyLocalThread={openLegacyLocalThread}
             onOpenInThread={openTaskInThread}
-            onOpenAiRun={localAiChatAvailable && detailAiThreadId
-              ? () => openDispatchedAiThread(detailAiThreadId)
+            onOpenAiRun={localAiChatAvailable && detailAiThread
+              ? () => openAiExecution(detailAiThread, detailTask.threadBinding)
               : undefined}
             onDispatchComment={localAiChatAvailable ? dispatchTaskComment : undefined}
             onCopy={(text, message) => void copyText(text, message)}
