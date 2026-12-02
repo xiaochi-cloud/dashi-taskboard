@@ -271,7 +271,7 @@ export class AiChatService {
     }
   }
 
-  dispatchIssue(task, comment, target, isCommentDispatch) {
+  dispatchIssue(task, comment, target, isCommentDispatch, resumeThreadId) {
     const dispatch = (this.issueDispatches.get(task.id) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
@@ -288,7 +288,17 @@ export class AiChatService {
         ));
         let thread = codexThreadId
           ? threads.find((candidate) => candidate.codexThreadId === codexThreadId)
-          : threads[0];
+          : resumeThreadId
+            ? threads.find((candidate) => candidate.codexThreadId === resumeThreadId)
+            : threads[0];
+        if (resumeThreadId) {
+          if (resumeThreadId !== (codexThreadId ?? thread?.codexThreadId)) {
+            throw new ApiError(409, "AI_CHAT_ISSUE_THREAD_CHANGED", "The issue's Codex conversation changed");
+          }
+          if (thread && this.#threadIsActive(thread)) {
+            throw new ApiError(409, "THREAD_BUSY", "The issue has a running Codex turn");
+          }
+        }
         if (!thread) {
           thread = await this.createThread({
             ...target,
@@ -314,6 +324,7 @@ export class AiChatService {
         }
         const message = [
           `请处理 Taskboard 任务「${task.title}」（${task.identifier}）。`,
+          resumeThreadId && "请根据本对话的上下文和当前工作区，从上次停下的位置继续。先核对已经完成的操作，避免重复执行。",
           "请处理此请求并汇报结果。仅在需要更多上下文或更新任务状态时，通过当前看板核对议题与工作区。",
           comment && `本次用户反馈（${comment.authorName}）\n${comment.body}`,
           comment?.attachments?.length && `评论附件\n${comment.attachments.map((asset) => (
@@ -343,7 +354,8 @@ export class AiChatService {
           nativeProjectId,
           nativeTitle: codexThreadId ? undefined : `${task.title}（${task.identifier}）`,
           releaseToCodex: appServer === this.appServer,
-          preserveThreadSettings: useNativeLocalThread,
+          preserveThreadSettings: useNativeLocalThread || Boolean(resumeThreadId),
+          requireIdleThread: Boolean(resumeThreadId),
           userInput: [{ type: "text", text: prompt }],
           userEvent: {
             content: message,
@@ -953,6 +965,7 @@ export class AiChatService {
     nativeTitle,
     releaseToCodex = false,
     preserveThreadSettings = false,
+    requireIdleThread = false,
     temporaryDirectory = null,
   }) {
     const settings = appServerThreadSettings(thread, resolved);
@@ -976,6 +989,9 @@ export class AiChatService {
       });
       if (resumed?.thread?.id !== appServerThreadId) {
         throw new Error("Codex returned an unexpected resumed thread id");
+      }
+      if (requireIdleThread && resumed.thread.status?.type === "active") {
+        throw new ApiError(409, "THREAD_BUSY", "The issue has a running Codex turn");
       }
     } else {
       const started = await appServer.startThread({

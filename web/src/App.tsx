@@ -2409,19 +2409,35 @@ export function App() {
   ]);
 
   const boardHierarchy = useMemo(() => buildBoardHierarchy(tasks, referenceTasks), [tasks, referenceTasks]);
+  const issueCodexThreadIds = useMemo(() => Object.fromEntries(tasks
+    .filter((task) => task.status === "in_progress")
+    .map((task) => [
+      task.id,
+      normalizeCodexThreadId(task.threadBinding?.threadId ?? task.threadId
+        ?? aiThreadsByTask.get(task.id)?.find((thread) => thread.codexThreadId)?.codexThreadId),
+    ])), [tasks, aiThreadsByTask]);
   const tasksByStatus = useMemo(() => {
     const visible = [...boardHierarchy.issues.values()].filter(({ task, ancestors, total, status }) => (
       !task.archivedAt
       && (!rootScope || rootScope.has(task.id))
       && (!total || (!ancestors.length && ["in_review", "done", "canceled", "blocked"].includes(status))
-        || (status === "in_progress" && task.status === "in_progress" && taskPresentations[task.id]?.processing.running))
+        || (status === "in_progress" && task.status === "in_progress"
+          && (taskPresentations[task.id]?.processing.running || issueCodexThreadIds[task.id])))
       && (matchesTaskSearch(task, search, language) || ancestors.some((parent) => matchesTaskSearch(parent, search, language)))
       && matchesTaskFilters({ ...task, status }, filters)
     )).sort((left, right) => taskComparator(left.task, right.task));
     return Object.fromEntries(
       TASK_STATUSES.map((status) => [status, visible.filter((issue) => issue.status === status).map((issue) => issue.task)]),
     ) as Record<TaskStatus, Task[]>;
-  }, [boardHierarchy, taskComparator, rootScope, search, language, filters, taskPresentations]);
+  }, [boardHierarchy, taskComparator, rootScope, search, language, filters, taskPresentations, issueCodexThreadIds]);
+  const runningHostThreadId = hostContext?.threadRunning ? normalizeCodexThreadId(hostContext.threadId) : "";
+  const recoverableTasks = localAiChatAvailable ? tasksByStatus.in_progress.filter((task) => {
+    const threadId = issueCodexThreadIds[task.id];
+    // A crashed native Codex can leave an unfinished turn in its session log.
+    // The dispatch endpoint checks the live thread before starting another turn.
+    return threadId && threadId !== runningHostThreadId
+      && !aiThreadsByTask.get(task.id)?.some((thread) => thread.currentRun?.status === "running");
+  }) : [];
   const boardGoals = boardHierarchy.roots.filter((issue) => issue.total > 0
     && (issue.task.id === rootIssueId || !["done", "canceled"].includes(issue.status)));
 
@@ -2638,6 +2654,36 @@ export function App() {
     }
     if (failed) {
       setActionError(text(`有 ${failed} 项未能认领，请刷新后重试。`, `${failed} issues could not be claimed. Refresh and try again.`));
+    }
+  }
+
+  async function recoverTasks() {
+    let resumed = 0;
+    let busy = 0;
+    const failures: string[] = [];
+    setActionError(null);
+    for (const task of recoverableTasks) {
+      try {
+        const { thread } = await dispatchIssueToCodex(task.id, undefined, issueCodexThreadIds[task.id]);
+        setDispatchedAiThread(thread);
+        resumed += 1;
+      } catch (error) {
+        if (error instanceof ApiError && ["THREAD_BUSY", "CODEX_THREAD_IN_USE"].includes(error.code)) {
+          busy += 1;
+        } else {
+          failures.push(task.identifier);
+        }
+      }
+    }
+    showToast(text(
+      `已恢复 ${resumed} 项，跳过占用中的会话 ${busy} 项。`,
+      `Resumed ${resumed} issues. Skipped ${busy} busy conversations.`,
+    ));
+    if (failures.length) {
+      setActionError(text(
+        `恢复失败（${failures.length} 项）· ${failures.join("、")}`,
+        `Could not resume ${failures.length} issues · ${failures.join(", ")}`,
+      ));
     }
   }
 
@@ -4168,6 +4214,8 @@ export function App() {
                         onComplete={(task) => moveTask(task, "done")}
                         onClaim={claimTask}
                         onClaimAll={claimTasks}
+                        recoverableCount={item === "in_progress" ? recoverableTasks.length : 0}
+                        onRecoverAll={recoverTasks}
                         onDispatch={(task) => openTaskInThread(task, "popup")}
                         canDispatch={(task) => canRunInPopup(task.projectId, task.threadBinding)}
                         openingThreadTaskId={openingThreadTaskId}

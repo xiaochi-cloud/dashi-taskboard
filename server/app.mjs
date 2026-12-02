@@ -2201,14 +2201,18 @@ export function createTaskboardServer(options = {}) {
         const taskId = decodeRouteSegment(aiIssueDispatchRoute[1], "Task id");
         const body = await readJson(request);
         assertPlainObject(body);
-        assertAllowedKeys(body, new Set(["commentId"]));
+        assertAllowedKeys(body, new Set(["commentId", "resumeThreadId"]));
         const commentId = parseAiSetting(body.commentId, "commentId", 128);
+        const resumeThreadId = parseAiSetting(body.resumeThreadId, "resumeThreadId", 256);
         const cloud = Boolean((await cloudConfig.read()).remoteUrl);
         const task = cloud
           ? (await readCloudJson(`/api/tasks/${encodeURIComponent(taskId)}`)).task
           : database.getTask(taskId);
         if (!task || task.archivedAt != null) {
           throw new ApiError(404, "AI_CHAT_ISSUE_NOT_FOUND", "The issue no longer exists");
+        }
+        if (resumeThreadId && (task.status !== "in_progress" || commentId)) {
+          throw new ApiError(409, "AI_CHAT_ISSUE_INACTIVE", "Only an in-progress issue can be resumed");
         }
         if (commentId && ["backlog", "done", "canceled"].includes(task.status)) {
           throw new ApiError(409, "AI_CHAT_ISSUE_INACTIVE", "Move the issue to an active status before sending feedback to Codex");
@@ -2224,7 +2228,7 @@ export function createTaskboardServer(options = {}) {
         }
         const binding = task.threadBinding;
         const target = binding?.codexProjectKind === "remote" ? parseAiExecutionTarget(binding) : undefined;
-        return sendJson(response, 202, await aiChat.dispatchIssue(task, comment, target, Boolean(commentId)));
+        return sendJson(response, 202, await aiChat.dispatchIssue(task, comment, target, Boolean(commentId), resumeThreadId));
       }
 
       const aiThreadSummaryRoute = pathname.match(/^\/api\/local\/ai\/threads\/([^/]+)\/summary$/);

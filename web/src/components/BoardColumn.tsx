@@ -47,6 +47,8 @@ interface BoardColumnProps {
   onComplete: (task: Task) => Promise<void>;
   onClaim: (task: Task) => Promise<boolean>;
   onClaimAll: (tasks: Task[]) => Promise<void>;
+  recoverableCount: number;
+  onRecoverAll: () => Promise<void>;
   onDispatch: (task: Task) => Promise<void>;
   canDispatch: (task: Task) => boolean;
   openingThreadTaskId: string | null;
@@ -85,6 +87,8 @@ export function BoardColumn({
   onComplete,
   onClaim,
   onClaimAll,
+  recoverableCount,
+  onRecoverAll,
   onDispatch,
   canDispatch,
   openingThreadTaskId,
@@ -97,6 +101,7 @@ export function BoardColumn({
 }: BoardColumnProps) {
   const { language, text } = useTaskboardI18n();
   const [claimingAll, setClaimingAll] = useState(false);
+  const [recoveringAll, setRecoveringAll] = useState(false);
   const claimableTasks = status === "todo" ? tasks.filter((task) => task.status === "todo") : [];
 
   async function claimAll() {
@@ -105,6 +110,15 @@ export function BoardColumn({
       await onClaimAll(claimableTasks);
     } finally {
       setClaimingAll(false);
+    }
+  }
+
+  async function recoverAll() {
+    setRecoveringAll(true);
+    try {
+      await onRecoverAll();
+    } finally {
+      setRecoveringAll(false);
     }
   }
   const details = STATUS_DETAILS[status];
@@ -148,7 +162,7 @@ export function BoardColumn({
             <span className="column-running-count">{text(`正在执行 ${runningCount}`, `Running ${runningCount}`)}</span>
           )}
         </div>
-        {(createEnabled || claimableTasks.length > 0 || claimingAll) && (
+        {(createEnabled || claimableTasks.length > 0 || claimingAll || recoverableCount > 0 || recoveringAll) && (
           <div className="column-actions">
             {(claimableTasks.length > 0 || claimingAll) && (
               <button
@@ -158,6 +172,18 @@ export function BoardColumn({
                 onClick={() => void claimAll()}
               >
                 {claimingAll ? text("认领中…", "Claiming…") : text("一键认领", "Claim all")}
+              </button>
+            )}
+            {(recoverableCount > 0 || recoveringAll) && (
+              <button
+                type="button"
+                className="issue-run-trigger"
+                disabled={recoveringAll}
+                aria-busy={recoveringAll}
+                title={text("继续当前范围内议题的原 Codex 对话", "Continue the original Codex conversations in the current view")}
+                onClick={() => void recoverAll()}
+              >
+                {recoveringAll ? text("恢复中…", "Resuming…") : text("一键恢复", "Resume all")}
               </button>
             )}
             {createEnabled && (
