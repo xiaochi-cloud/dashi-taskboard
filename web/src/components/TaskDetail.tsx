@@ -140,7 +140,7 @@ interface TaskDetailProps {
   onPreviewCommentConversation?: (commentId: string) => void;
   onOpenAiRun?: () => void;
   onPreviewAiRun?: () => void;
-  onDispatchComment?: (task: Task, comment: Comment, destination: CodexRunDestination) => void;
+  onDispatchComment?: (task: Task, comment: Comment, destination: CodexRunDestination) => Promise<void>;
   onCopy: (text: string, announcement: string) => void;
   onError: (message: TaskDetailError | null) => void;
 }
@@ -463,10 +463,11 @@ export function TaskDetail({
       referenceTasks,
     ),
   );
-  const [changeStatusToTodo, setChangeStatusToTodo] = useState(true);
+  const [changeStatusToTodo, setChangeStatusToTodo] = useState(Boolean(onDispatchComment));
   const [commentDestination, setCommentDestination] = useState<CodexRunDestination | "save">("popup");
-  const canDispatchComment = Boolean(onDispatchComment)
-    && (changeStatusToTodo || !["backlog", "done", "canceled"].includes(currentTask.status));
+  const shouldDispatchComment = Boolean(onDispatchComment) && commentDestination !== "save";
+  const dispatchRequiresTodo = shouldDispatchComment && ["backlog", "done", "canceled"].includes(currentTask.status);
+  const moveCommentToTodo = changeStatusToTodo || dispatchRequiresTodo;
   const [submitting, setSubmitting] = useState(false);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -514,7 +515,7 @@ export function TaskDetail({
     }
     if (taskChanged) {
       setEditingDescription(false);
-      setChangeStatusToTodo(true);
+      setChangeStatusToTodo(Boolean(onDispatchComment) && commentDestination !== "save");
     }
   }, [task]);
 
@@ -915,16 +916,15 @@ export function TaskDetail({
         ? current.map((item) => item.id === nextComment.id ? nextComment : item)
         : [...current, nextComment]);
       setCommentSegments(createInlineMediaSegments());
-      setChangeStatusToTodo(true);
       if (commentAttachmentInputRef.current) commentAttachmentInputRef.current.value = "";
       let relationAnchor = await getTask(currentTask.id);
-      if (changeStatusToTodo && relationAnchor.status !== "todo") {
+      if (moveCommentToTodo && relationAnchor.status !== "todo") {
         const saved = await onUpdate(relationAnchor, { status: "todo" });
         setCurrentTask(saved);
         relationAnchor = saved;
       }
-      if (canDispatchComment && commentDestination !== "save") {
-        onDispatchComment?.(relationAnchor, nextComment, commentDestination);
+      if (commentDestination !== "save") {
+        await onDispatchComment?.(relationAnchor, nextComment, commentDestination);
       }
       const savedWithRelations = await addMentionRelations(relationAnchor, commentSegments);
       setCurrentTask(savedWithRelations);
@@ -1656,34 +1656,40 @@ export function TaskDetail({
                     />
                   </div>
                   <div>
-                    {canDispatchComment && (
+                    {onDispatchComment && (
                       <label className="comment-status-action">
-                        <span>{text("发送后", "After sending")}</span>
+                        <span>{text("提交方式", "Submit as")}</span>
                         <select
                           className="comment-dispatch-select"
                           value={commentDestination}
                           disabled={submitting}
-                          onChange={(event) => setCommentDestination(event.target.value as CodexRunDestination | "save")}
+                          onChange={(event) => {
+                            const destination = event.target.value as typeof commentDestination;
+                            setCommentDestination(destination);
+                            if (destination === "save" || commentDestination === "save") {
+                              setChangeStatusToTodo(destination !== "save");
+                            }
+                          }}
                         >
-                          <option value="popup">{text("在右下角打开", "Open in Taskboard popup")}</option>
-                          <option value="codex">{text("在 Codex 中打开", "Open in Codex")}</option>
-                          <option value="save">{text("仅保存评论", "Save comment only")}</option>
+                          <option value="popup">{text("交给 Codex · 右下角", "Send to Codex · Taskboard popup")}</option>
+                          <option value="codex">{text("交给 Codex · 独立窗口", "Send to Codex · App window")}</option>
+                          <option value="save">{text("仅发布评论", "Post comment only")}</option>
                         </select>
                       </label>
                     )}
-                    {currentTask.status !== "todo" && <div className="comment-status-action">
-                      <span>{text("改变状态为-等待认领", "Change status to Todo")}</span>
-                      <button
-                        type="button"
-                        className={`board-setting-switch${changeStatusToTodo ? " is-on" : ""}`}
-                        role="switch"
-                        aria-checked={changeStatusToTodo}
-                        disabled={submitting}
-                        onClick={() => setChangeStatusToTodo((current) => !current)}
-                      >
-                        <span aria-hidden="true" />
-                      </button>
-                    </div>}
+                    {currentTask.status !== "todo" && (
+                      <label className="comment-status-action">
+                        <input
+                          type="checkbox"
+                          checked={moveCommentToTodo}
+                          disabled={submitting || dispatchRequiresTodo}
+                          onChange={(event) => setChangeStatusToTodo(event.target.checked)}
+                        />
+                        <span>{dispatchRequiresTodo
+                          ? text("派发前转为等待认领", "Move to Todo to send")
+                          : text("转为等待认领", "Move to Todo")}</span>
+                      </label>
+                    )}
                     <button
                       className="button primary"
                       type="submit"
@@ -1693,7 +1699,11 @@ export function TaskDetail({
                         && commentInlineFiles.length === 0
                       ) || submitting}
                     >
-                      {submitting ? text("发布中…", "Posting…") : text("评论", "Comment")}
+                      {submitting
+                        ? text("提交中…", "Submitting…")
+                        : shouldDispatchComment
+                          ? text("发布并交给 Codex", "Post and send to Codex")
+                          : text("发布评论", "Post comment")}
                     </button>
                   </div>
                 </footer>
