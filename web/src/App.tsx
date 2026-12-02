@@ -68,6 +68,7 @@ import { DashboardView } from "./components/DashboardView";
 import { ProjectReadmeView } from "./components/ProjectReadmeView";
 import { IssueListView, type IssueListScope } from "./components/IssueListView";
 import { JiraConnectionDialog } from "./components/JiraConnectionDialog";
+import { RootIssueFilter } from "./components/RootIssueFilter";
 import { ArchivedTasksColumn, OtherTasksPanel } from "./components/OtherTasksPanel";
 import {
   type PendingInlineAttachment,
@@ -802,6 +803,7 @@ export function App() {
       : text(actionError[0], actionError[1]);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [search, setSearch] = useState("");
+  const [rootIssueId, setRootIssueId] = useState<string | null>(null);
   const [filters, setFilters] = useState(readTaskFilters);
   const [taskSort, setTaskSort] = useState<TaskSort>("default");
   const [boardView, setBoardView] = useState<BoardView>(() => readProjectBoardView(initialProjectId));
@@ -2325,18 +2327,43 @@ export function App() {
     return () => 0;
   }, [language, taskSort]);
 
+  const rootIssues = useMemo(() => referenceTasks.filter((task) => !task.relations.parent), [referenceTasks]);
+  const rootIssue = rootIssues.find((task) => task.id === rootIssueId) ?? null;
+  const rootScope = useMemo(() => {
+    if (!rootIssue) return null;
+    const childrenByParent = new Map<string, string[]>();
+    for (const task of referenceTasks) {
+      const parentId = task.relations.parent?.id;
+      if (!parentId) continue;
+      const children = childrenByParent.get(parentId) ?? [];
+      children.push(task.id);
+      childrenByParent.set(parentId, children);
+    }
+    const scope = new Set([rootIssue.id]);
+    for (const id of scope) {
+      for (const child of childrenByParent.get(id) ?? []) scope.add(child);
+    }
+    return scope;
+  }, [referenceTasks, rootIssue]);
+  const scopedTasks = useMemo(
+    () => rootScope ? tasks.filter((task) => rootScope.has(task.id)) : tasks,
+    [rootScope, tasks],
+  );
+
   const filteredTasks = useMemo(() => {
-    return tasks.filter(
+    return scopedTasks.filter(
       (task) => matchesTaskSearch(task, search, language) && matchesTaskFilters(task, filters),
     ).sort(taskComparator);
-  }, [filters, language, search, taskComparator, tasks]);
+  }, [filters, language, scopedTasks, search, taskComparator]);
 
   const filteredArchivedTasks = useMemo(() => archivedTasks.filter(
-    (task) => matchesTaskSearch(task, search, language) && matchesTaskFilters(task, filters),
-  ).sort(taskComparator), [archivedTasks, filters, language, search, taskComparator]);
+    (task) => (!rootScope || rootScope.has(task.id))
+      && matchesTaskSearch(task, search, language)
+      && matchesTaskFilters(task, filters),
+  ).sort(taskComparator), [archivedTasks, filters, language, rootScope, search, taskComparator]);
 
   const activeFilterCount = taskFilterCount(filters);
-  const hasActiveTaskFilters = Boolean(search.trim()) || activeFilterCount > 0;
+  const hasActiveTaskFilters = Boolean(rootIssue || search.trim()) || activeFilterCount > 0;
 
   const trackedCodexThreadIds = useMemo(() => [...new Set(tasks
     .filter((task) => task.status === "in_progress" && task.threadId)
@@ -3271,6 +3298,7 @@ export function App() {
     if (projectId !== ALL_PROJECTS_ID) rememberProjectOpen(projectId);
     setSelectedProjectId(projectId);
     setSearch("");
+    setRootIssueId(null);
     setFilters(EMPTY_TASK_FILTERS);
     setActionError(null);
     undoStackRef.current = [];
@@ -3724,15 +3752,29 @@ export function App() {
             )}
           </div>
           {(boardView === "issues" || boardView === "list" || boardView === "gantt") && <div className="toolbar-tools">
-            <div className={`search-field${search ? " has-value" : ""}`} title={text("搜索议题 (/)", "Search issues (/)")}>
+            <RootIssueFilter
+              roots={rootIssues}
+              selected={rootIssue}
+              onChange={(task) => {
+                setRootIssueId(task?.id ?? null);
+                if (task) document.getElementById("task-search")?.focus();
+              }}
+            />
+            <div className={`search-field${search ? " has-value" : ""}`} title={rootIssue
+              ? text("在根议题下搜索 (/)", "Search within root issue (/)")
+              : text("搜索议题 (/)", "Search issues (/)")}>
               <TaskboardIcon className="search-icon" name="search" />
               <input
                 id="task-search"
                 type="search"
-                aria-label={text("搜索议题", "Search issues")}
+                aria-label={rootIssue
+                  ? text("在根议题下搜索", "Search within root issue")
+                  : text("搜索议题", "Search issues")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder={text("搜索议题…", "Search issues…")}
+                placeholder={rootIssue
+                  ? text("在此议题下搜索…", "Search within issue…")
+                  : text("搜索议题…", "Search issues…")}
               />
               {!search && <kbd>/</kbd>}
               {search && (
@@ -3777,7 +3819,7 @@ export function App() {
               </div>
             )}
             <TaskFilterMenu
-              tasks={tasks}
+              tasks={scopedTasks}
               search={search}
               labels={availableLabels}
               filters={filters}

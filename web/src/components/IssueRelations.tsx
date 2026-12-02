@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -30,16 +31,19 @@ export function IssuePickerContent({
   candidates,
   selectedIds,
   disabled,
+  searchLabel,
   onSelect,
   onEscape,
 }: {
   candidates: Task[];
   selectedIds?: ReadonlySet<string>;
   disabled?: boolean;
+  searchLabel?: string;
   onSelect: (task: Task) => void | Promise<void>;
   onEscape: () => void;
 }) {
   const { text } = useTaskboardI18n();
+  const resultsId = useId();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -80,10 +84,11 @@ export function IssuePickerContent({
           ref={inputRef}
           value={query}
           role="combobox"
+          aria-label={searchLabel}
           aria-expanded="true"
-          aria-controls="issue-relation-results"
-          aria-activedescendant={results[activeIndex] ? `relation-option-${results[activeIndex].id}` : undefined}
-          placeholder={text("搜索议题…", "Search issues…")}
+          aria-controls={resultsId}
+          aria-activedescendant={results[activeIndex] ? `${resultsId}-${results[activeIndex].id}` : undefined}
+          placeholder={searchLabel ?? text("搜索议题…", "Search issues…")}
           onChange={(event) => {
             setQuery(event.target.value);
             setActiveIndex(0);
@@ -110,7 +115,7 @@ export function IssuePickerContent({
       </div>
       <div
         className={`issue-relation-results${selectedIds ? " has-selections" : ""}`}
-        id="issue-relation-results"
+        id={resultsId}
         role="listbox"
       >
         {results.length > 0 ? results.map((candidate, index) => {
@@ -124,7 +129,7 @@ export function IssuePickerContent({
               ref={(element) => {
                 optionRefs.current[index] = element;
               }}
-              id={`relation-option-${candidate.id}`}
+              id={`${resultsId}-${candidate.id}`}
               className={className}
               type="button"
               role="option"
