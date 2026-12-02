@@ -1,4 +1,5 @@
 import type { DragEvent } from "react";
+import type { BoardIssue } from "../boardHierarchy";
 import { useTaskCardDragPreview } from "../useTaskCardDragPreview";
 import type { ActorIdentity, Task, TaskDraft, TaskStatus } from "../types";
 import { taskStatusLabel, useTaskboardI18n } from "../i18n";
@@ -23,6 +24,7 @@ interface BoardColumnProps {
   scrollRef: (element: HTMLDivElement | null) => void;
   status: TaskStatus;
   tasks: Task[];
+  hierarchy: Map<string, BoardIssue>;
   presentations: Record<string, TaskCardPresentation>;
   emptyMessage: string;
   isDropTarget: boolean;
@@ -55,6 +57,7 @@ export function BoardColumn({
   scrollRef,
   status,
   tasks,
+  hierarchy,
   presentations,
   emptyMessage,
   isDropTarget,
@@ -140,10 +143,12 @@ export function BoardColumn({
             <TaskCard
               key={task.id}
               task={task}
+              issue={hierarchy.get(task.id)}
               presentation={presentations[task.id]}
               isDragging={draggedTaskId === task.id}
               dragShift={dragShift}
               isMoving={movingTaskId === task.id}
+              completionPending={movingTaskId !== null}
               isSettling={settlingTaskId === task.id}
               isContextMenuOpen={contextMenuTaskId === task.id}
               availableLabels={availableLabels}

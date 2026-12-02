@@ -57,6 +57,7 @@ import {
   assigneeTargetForActor,
 } from "./actors";
 import { BoardColumn } from "./components/BoardColumn";
+import { buildBoardHierarchy } from "./boardHierarchy";
 import type { AiChatOpenThreadRequest } from "./components/AiChat";
 import {
   BoardCardDisplayMenu,
@@ -2378,16 +2379,25 @@ export function App() {
     };
   }, [trackedCodexThreadIdsKey]);
 
+  const boardHierarchy = useMemo(() => buildBoardHierarchy(
+    tasks,
+    referenceTasks,
+    (task, status) => (!task.archivedAt && (!rootScope || rootScope.has(task.id)))
+      && matchesTaskSearch(task, search, language)
+      && matchesTaskFilters({ ...task, status }, filters),
+    Boolean(search.trim()) || activeFilterCount > 0,
+  ), [tasks, referenceTasks, rootScope, search, language, filters, activeFilterCount]);
   const tasksByStatus = useMemo(() => {
+    const roots = [...boardHierarchy.roots].sort((left, right) => taskComparator(left.task, right.task));
     return Object.fromEntries(
-      TASK_STATUSES.map((status) => [status, filteredTasks.filter((task) => task.status === status)]),
+      TASK_STATUSES.map((status) => [status, roots.filter((issue) => issue.status === status).map((issue) => issue.task)]),
     ) as Record<TaskStatus, Task[]>;
-  }, [filteredTasks]);
+  }, [boardHierarchy, taskComparator]);
 
   const mainBoardItems = boardDisplaySettings.mainStatuses.filter(
     (status) => status !== "blocked"
       || !hasLoadedTasks
-      || tasks.some((task) => task.status === "blocked"),
+      || tasksByStatus.blocked.length > 0,
   );
   const mainColumnCount = Math.max(mainBoardItems.length, 1);
   const mainBoardMinWidth = (mainColumnCount * 300) + ((mainColumnCount - 1) * 24);
@@ -2614,6 +2624,7 @@ export function App() {
     beforeTaskId: string | null = null,
     useDropPosition = false,
   ) {
+    if (status === "done" && !canCompleteBoardIssue(task)) return;
     if (movingTaskId) {
       setDropTarget(null);
       setDraggedTaskId(null);
@@ -2669,6 +2680,7 @@ export function App() {
       setTasks((current) => sortTasks(current.map((candidate) =>
         candidate.id === moved.id ? moved : candidate,
       )));
+      await reopenBoardGoal(previous, moved.status);
       pushUndo(null, async () => {
         const candidate = tasksRef.current.find((current) => current.id === moved.id);
         const current = candidate && candidate.version >= moved.version ? candidate : moved;
@@ -2720,7 +2732,36 @@ export function App() {
     else void moveTask(task, destination);
   }
 
+  function canCompleteBoardIssue(task: Task) {
+    const issue = boardHierarchy.issues.get(task.id);
+    if (!issue || issue.completed === issue.total) return true;
+    setActionError(text("请先完成所有子议题，再确认此议题完成。", "Complete all sub-issues before closing this issue."));
+    return false;
+  }
+
+  async function reopenBoardGoal(task: Task, status: TaskStatus) {
+    if (task.status !== "done" || status === "done" || status === "canceled"
+      || boardHierarchy.issues.get(task.id)?.total) return;
+    let root = task;
+    while (root.relations.parent) {
+      const parent = boardHierarchy.issues.get(root.relations.parent.id)?.task;
+      if (!parent || parent.archivedAt) break;
+      root = parent;
+    }
+    if (root.id === task.id || root.status !== "done") return;
+    try {
+      const goal = await moveTaskRequest(root, "in_progress");
+      setTasks((current) => sortTasks(current.map((item) => item.id === goal.id ? goal : item)));
+    } catch (error) {
+      setActionError(errorMessage(error));
+      if (taskScopeProjectId) void refreshTasks(taskScopeProjectId, { quiet: true });
+    }
+  }
+
   async function updateTaskProperties(task: Task, changes: Partial<TaskDraft>): Promise<Task> {
+    if (changes.status === "done" && !canCompleteBoardIssue(task)) {
+      throw new Error(text("请先完成所有子议题，再确认此议题完成。", "Complete all sub-issues before closing this issue."));
+    }
     const previous = task;
     const { assigneeTarget, ...taskChanges } = changes;
     const optimisticAssignee = assigneeTarget
@@ -2742,6 +2783,7 @@ export function App() {
       setTasks((current) => sortTasks(current.map((candidate) =>
         candidate.id === updated.id ? updated : candidate,
       )));
+      await reopenBoardGoal(previous, updated.status);
       const previousAssigneeTarget = assigneeTargetForActor(previous.assignee, currentUser);
       if (!assigneeTarget || previousAssigneeTarget) {
         pushUndo(
@@ -3840,6 +3882,7 @@ export function App() {
           <TaskDetail
             key={detailTask.id}
             task={detailTask}
+            boardIssue={boardHierarchy.issues.get(detailTask.id)}
             tasks={tasks.filter((task) => task.projectId === detailTask.projectId)}
             referenceTasks={referenceTasks.filter((task) => task.projectId === detailTask.projectId)}
             currentUser={currentUser}
@@ -4009,6 +4052,7 @@ export function App() {
                         }}
                         status={item}
                         tasks={tasksByStatus[item]}
+                        hierarchy={boardHierarchy.issues}
                         presentations={taskPresentations}
                         emptyMessage={hasActiveTaskFilters
                           ? text("当前筛选下无匹配议题", "No issues match the current filters")
@@ -4047,6 +4091,7 @@ export function App() {
                     activeTab={otherTasksTab}
                     tabs={otherTaskTabs}
                     tasksByStatus={tasksByStatus}
+                    hierarchy={boardHierarchy.issues}
                     archivedTasks={filteredArchivedTasks}
                     presentations={taskPresentations}
                     hasActiveFilters={hasActiveTaskFilters}
@@ -4073,6 +4118,7 @@ export function App() {
                     onDelete={setPendingArchivedTaskDelete}
                     onEdit={openTaskDetail}
                     onUpdate={updateTaskProperties}
+                    onComplete={(task) => moveTask(task, "done")}
                     onContextMenu={openTaskContextMenu}
                     onDragStart={startTaskDrag}
                     onDragEnd={endTaskDrag}
