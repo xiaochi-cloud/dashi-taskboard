@@ -84,6 +84,7 @@ import {
   RelationIcon,
 } from "./components/SemanticIcons";
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
+import { DispatchModelSettings, readDispatchSettings } from "./components/DispatchModelSettings";
 import { TaskboardIcon } from "./components/TaskboardIcon";
 import { TaskContextMenu } from "./components/TaskContextMenu";
 import { TaskDetail, type CodexRunDestination } from "./components/TaskDetail";
@@ -3269,7 +3270,7 @@ export function App() {
   }
 
   async function dispatchLocalIssue(task: Task, destination: CodexRunDestination) {
-    const { thread } = await dispatchIssueToCodex(task.id);
+    const { thread } = await dispatchIssueToCodex(task.id, undefined, undefined, readDispatchSettings());
     setDispatchedAiThread(thread);
     if (destination === "popup") {
       openAiExecutionInPopup(thread);
@@ -3281,7 +3282,7 @@ export function App() {
 
   async function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
     try {
-      const { thread } = await dispatchIssueToCodex(task.id, comment.id);
+      const { thread } = await dispatchIssueToCodex(task.id, comment.id, undefined, readDispatchSettings());
       setDispatchedAiThread(thread);
       if (destination === "popup") openAiExecutionInPopup(thread);
       else openAiExecution(thread, task.threadBinding);
@@ -3453,6 +3454,7 @@ export function App() {
           identifier: task.identifier,
           title: task.title,
           instruction: embeddedInstruction,
+          ...readDispatchSettings(),
           projectless,
           codexProjectId: codexProjectContext?.codexProjectId,
           codexProjectKind: codexProjectContext?.codexProjectKind ?? "local",
@@ -3851,6 +3853,7 @@ export function App() {
           <div ref={dragRegionRef} className="workspace-drag-region" aria-hidden="true" />
 
           <div className="header-actions">
+            {localAiChatAvailable && <DispatchModelSettings />}
             {detailTask?.archivedAt && <span className="header-archive-state">{text("已归档", "Archived")}</span>}
             {detailTask && canClaimTask(detailTask) && (
               <button

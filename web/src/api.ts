@@ -353,10 +353,11 @@ export async function dispatchIssueToCodex(
   taskId: string,
   commentId?: string,
   resumeThreadId?: string,
+  settings?: { model?: string; reasoningEffort?: string },
 ): Promise<{ thread: AiChatThread; run: AiChatRun }> {
   return request(`/api/local/ai/issues/${encodeURIComponent(taskId)}/dispatch`, {
     method: "POST",
-    body: JSON.stringify({ commentId, resumeThreadId }),
+    body: JSON.stringify({ commentId, resumeThreadId, ...settings }),
   });
 }
 

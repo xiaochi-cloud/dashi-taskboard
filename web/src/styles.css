@@ -1027,6 +1027,71 @@ kbd {
   -webkit-app-region: no-drag;
 }
 
+.dispatch-model-panel {
+  position: fixed;
+  inset: 52px 12px auto auto;
+  margin: 0;
+  width: min(288px, calc(100% - 24px));
+  padding: 14px;
+  border: var(--border-hairline) solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.dispatch-model-panel label {
+  display: block;
+  font-weight: 600;
+}
+
+.dispatch-model-panel select {
+  width: 100%;
+  min-height: 32px;
+  margin-top: 8px;
+  color: inherit;
+  background: var(--surface-raised);
+  border: var(--border-hairline) solid var(--border-strong);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.dispatch-model-panel p {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.dispatch-effort {
+  margin-top: 14px;
+}
+
+.dispatch-effort-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dispatch-effort-heading output {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.dispatch-effort input {
+  display: block;
+  width: 100%;
+  height: 26px;
+  margin: 4px 0 0;
+  accent-color: var(--accent);
+}
+
+.dispatch-model-settings .issue-run-trigger {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .issue-run-trigger,
 .project-automation-trigger {
   display: inline-flex;
