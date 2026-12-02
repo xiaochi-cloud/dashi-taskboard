@@ -494,6 +494,11 @@ export function TaskCard({
       <div className="card-topline">
         <span className="card-reference">
           <span className="task-identifier">ID: {displayIdentifier}</span>
+          {task.relations.parent && (
+            <span className="task-identifier" title={task.relations.parent.title}>
+              {text("父议题", "Parent")}: {task.relations.parent.externalKey ?? task.relations.parent.identifier}
+            </span>
+          )}
         </span>
         {presentation.unread && <span className="task-unread-dot" aria-label={text("有未读更新", "Unread updates")} />}
         {task.status === "in_review" && onComplete && (
