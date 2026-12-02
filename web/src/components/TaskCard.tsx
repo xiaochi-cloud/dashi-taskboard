@@ -49,7 +49,7 @@ interface TaskCardProps {
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
   onComplete?: (task: Task) => Promise<void>;
-  onClaim?: (task: Task) => Promise<void>;
+  onClaim?: (task: Task) => Promise<boolean>;
   onDispatch?: (task: Task) => Promise<void>;
   dispatchPending?: boolean;
   dispatching?: boolean;

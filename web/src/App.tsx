@@ -2622,11 +2622,22 @@ export function App() {
   }
 
   async function claimTask(task: Task) {
-    if (task.status !== "todo") return;
+    if (task.status !== "todo") return false;
     try {
       await updateTaskProperties(task, { status: "in_progress", assigneeTarget: "current-user" });
+      return true;
     } catch {
-      // updateTaskProperties displays the error and restores the card.
+      return false;
+    }
+  }
+
+  async function claimTasks(visibleTasks: Task[]) {
+    let failed = 0;
+    for (const task of visibleTasks) {
+      if (!await claimTask(task)) failed += 1;
+    }
+    if (failed) {
+      setActionError(text(`有 ${failed} 项未能认领，请刷新后重试。`, `${failed} issues could not be claimed. Refresh and try again.`));
     }
   }
 
@@ -4153,6 +4164,7 @@ export function App() {
                         onUpdate={updateTaskProperties}
                         onComplete={(task) => moveTask(task, "done")}
                         onClaim={claimTask}
+                        onClaimAll={claimTasks}
                         onDispatch={(task) => openTaskInThread(task, "popup")}
                         canDispatch={(task) => canRunInPopup(task.projectId, task.threadBinding)}
                         openingThreadTaskId={openingThreadTaskId}
