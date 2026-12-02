@@ -301,11 +301,11 @@ export async function rebindAiChatComposerReferences(
   });
 }
 
-export function getCommentConversation(taskId: string, commentId: string, signal: AbortSignal) {
-  const query = new URLSearchParams({ taskId, commentId });
-  return request<{ messages: { role: "user" | "assistant"; text: string }[] }>(
-    `/api/local/comment-conversation?${query}`, { signal },
-  );
+export function getCommentConversation(taskId: string, commentId: string) {
+  return request<{ thread: AiChatThread }>("/api/local/comment-conversation", {
+    method: "POST",
+    body: JSON.stringify({ taskId, commentId }),
+  });
 }
 
 export async function listAiChatThreads(signal?: AbortSignal): Promise<AiChatThread[]> {

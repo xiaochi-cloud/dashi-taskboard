@@ -27,7 +27,6 @@ import {
   deleteProjectLabel as deleteProjectLabelRequest,
   deleteProject as deleteProjectRequest,
   dispatchIssueToCodex,
-  listAiChatThreads,
   getAiChatCatalog,
   getCodexThreadProgress,
   getCommentConversation,
@@ -751,22 +750,6 @@ export function App() {
   const [localAiChatAvailable, setLocalAiChatAvailable] = useState(false);
   const [aiImportReadyProjectId, setAiImportReadyProjectId] = useState<string | null>(null);
   const [aiThreads, setAiThreads] = useState<AiChatThread[]>([]);
-  const [commentPreview, setCommentPreview] = useState<{ taskId: string; commentId: string; title: string } | null>(null);
-  const [previewResult, setPreviewResult] = useState<
-    Awaited<ReturnType<typeof getCommentConversation>> | { error: string } | null
-  >(null);
-  useEffect(() => {
-    if (!commentPreview) return;
-    const controller = new AbortController();
-    void getCommentConversation(commentPreview.taskId, commentPreview.commentId, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setPreviewResult(result);
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setPreviewResult({ error: errorMessage(error) });
-      });
-    return () => controller.abort();
-  }, [commentPreview]);
   const [dispatchedAiThread, setDispatchedAiThread] = useState<AiChatThread | null>(null);
   const [aiOpenThreadRequest, setAiOpenThreadRequest] = useState<AiChatOpenThreadRequest | null>(null);
   const aiOpenThreadRequestSequenceRef = useRef(0);
@@ -2397,17 +2380,6 @@ export function App() {
     setOtherTasksTab(otherTaskTabs[0]);
   }, [otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
 
-  useEffect(() => {
-    if (!localAiChatAvailable || !isAllProjects) return;
-    const controller = new AbortController();
-    void listAiChatThreads(controller.signal).then((threads) => {
-      if (!controller.signal.aborted) setAiThreads(threads);
-    }).catch((error) => {
-      if (!controller.signal.aborted) console.error(error);
-    });
-    return () => controller.abort();
-  }, [localAiChatAvailable, isAllProjects, dispatchedAiThread]);
-
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
   const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
@@ -2438,14 +2410,6 @@ export function App() {
     tasks,
   ]);
 
-  const conversationHistory = useMemo(() => tasks.flatMap((task) =>
-    taskPresentations[task.id].conversations
-      .filter((conversation) => conversation.kind !== "agent-session"
-        && (!isAllProjects || conversation.nativeThreadId))
-      .map((conversation) => ({ task, conversation })),
-  ).sort((left, right) =>
-    right.conversation.updatedAt.localeCompare(left.conversation.updatedAt),
-  ), [tasks, taskPresentations, isAllProjects]);
 
   function selectBoardView(view: BoardView) {
     closeContextMenu();
@@ -3857,8 +3821,11 @@ export function App() {
             onOpenLegacyLocalThread={openLegacyLocalThread}
             onPreviewCommentConversation={localAiChatAvailable && taskboardMetadata?.mode !== "cloud"
               ? (commentId) => {
-                setPreviewResult(null);
-                setCommentPreview({ taskId: detailTask.id, commentId, title: detailTask.title });
+                void getCommentConversation(detailTask.id, commentId).then(({ thread }) => {
+                  setDispatchedAiThread(thread);
+                  aiOpenThreadRequestSequenceRef.current += 1;
+                  setAiOpenThreadRequest({ threadId: thread.id, requestId: aiOpenThreadRequestSequenceRef.current });
+                }).catch((error) => setActionError(errorMessage(error)));
               }
               : undefined}
             onOpenInThread={openTaskInThread}
@@ -4343,11 +4310,11 @@ export function App() {
         />
       )}
 
-      {localAiChatAvailable && !isAllProjects && (
+      {localAiChatAvailable && (
         <Suspense fallback={null}>
           <AiChat
             available
-            projectId={selectedProjectId || null}
+            projectId={isAllProjects ? null : selectedProjectId || null}
             issueId={detailTaskId}
             codexProjectIdentity={selectedCodexProjectIdentity}
             onThreadsChange={setAiThreads}
@@ -4358,39 +4325,6 @@ export function App() {
         </Suspense>
       )}
 
-      {conversationHistory.length > 0 && (
-        <details className="board-conversation-history">
-          <summary>{text("对话记录", "Conversation history")} · {conversationHistory.length}</summary>
-          <ul>
-            {conversationHistory.map(({ task, conversation }) => (
-              <li key={`${task.id}:${conversation.key}`}>
-                <button type="button" onClick={() => openTaskConversation(conversation)}>
-                  <strong>{task.identifier} · {task.title}</strong>
-                  <span>{conversation.title} · {new Date(conversation.updatedAt).toLocaleString()}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {commentPreview && (
-        <section className="ai-chat-panel comment-conversation-preview" aria-label={text("Codex 对话记录", "Codex conversation history")}>
-          <header className="ai-chat-panel-header">
-            <strong>{commentPreview.title}</strong>
-            <button type="button" onClick={() => setCommentPreview(null)}>{text("关闭", "Close")}</button>
-          </header>
-          <div aria-live="polite">
-            {!previewResult ? <p>{text("正在读取对话…", "Loading conversation…")}</p>
-              : "error" in previewResult ? <p role="alert">{previewResult.error}</p>
-              : previewResult.messages.length ? previewResult.messages.map((message, index) => (
-                <article key={index}>
-                  <strong>{message.role === "user" ? text("用户", "User") : "Codex"}</strong>
-                  <p>{message.text}</p>
-                </article>
-              )) : <p>{text("该会话暂无消息。", "This conversation has no messages yet.")}</p>}
-          </div>
-        </section>
-      )}
       <Toasts />
       </div>
     </TaskboardLanguageProvider>

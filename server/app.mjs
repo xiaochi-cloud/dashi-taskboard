@@ -1883,9 +1883,11 @@ export function createTaskboardServer(options = {}) {
       }
 
       if (pathname === "/api/local/comment-conversation") {
-        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
-        const taskId = url.searchParams.get("taskId");
-        const commentId = url.searchParams.get("commentId");
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        const input = await readJson(request);
+        assertPlainObject(input);
+        const taskId = parseAiSetting(input.taskId, "taskId", 128);
+        const commentId = parseAiSetting(input.commentId, "commentId", 128);
         const comment = taskId && commentId
           ? database.listComments(taskId).find((entry) => entry.id === commentId)
           : null;
@@ -1896,14 +1898,8 @@ export function createTaskboardServer(options = {}) {
           || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId)) {
           throw new ApiError(404, "COMMENT_CONVERSATION_NOT_FOUND", "This comment has no local Codex conversation");
         }
-        const { thread } = await aiChat.appServer.request("thread/read", { threadId, includeTurns: true });
-        const messages = (thread.turns ?? []).flatMap((turn) => turn.items.flatMap((item) => {
-          if (item.type === "agentMessage") return [{ role: "assistant", text: item.text }];
-          if (item.type !== "userMessage") return [];
-          const text = item.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-          return text ? [{ role: "user", text }] : [];
-        }));
-        return sendJson(response, 200, { messages });
+        const task = database.getTask(taskId);
+        return sendJson(response, 200, { thread: await aiChat.openNativeCommentThread(task, threadId, binding) });
       }
 
       if (pathname === "/api/local/codex-thread-progress") {

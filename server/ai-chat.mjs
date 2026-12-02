@@ -223,6 +223,49 @@ export class AiChatService {
     return this.database.listAiChatThreads();
   }
 
+  async openNativeCommentThread(task, threadId, binding) {
+    const findMapped = () => this.listThreads().find((thread) => (
+      thread.codexThreadId === threadId && (thread.origin.codexHostId ?? "local") === "local"
+    ));
+    const existing = findMapped();
+    if (existing) return existing;
+
+    const { thread: native } = await this.appServer.request("thread/read", { threadId, includeTurns: true });
+    const resolved = await this.resolveContext(task.projectId, task.id, undefined, native.cwd ?? binding?.workspacePath);
+    const created = await this.createThread({
+      projectId: task.projectId,
+      issueId: task.id,
+      title: (native.name || task.title).slice(0, 160),
+    }, resolved);
+    const mapped = findMapped();
+    if (mapped) {
+      this.database.deleteAiChatThread(created.id);
+      return mapped;
+    }
+    try {
+      for (const turn of native.turns ?? []) {
+        for (const item of turn.items) {
+          if (item.type === "agentMessage" && item.text) {
+            this.database.insertAiChatEvent({
+              threadId: created.id, type: "agent_message", role: "assistant", content: item.text,
+            });
+          } else if (item.type === "userMessage") {
+            const content = item.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+            if (content) {
+              this.database.insertAiChatEvent({
+                threadId: created.id, type: "user_message", role: "user", content,
+              });
+            }
+          }
+        }
+      }
+      return this.database.updateAiChatThread(created.id, { codexThreadId: threadId });
+    } catch (error) {
+      this.database.deleteAiChatThread(created.id);
+      throw error;
+    }
+  }
+
   dispatchIssue(task, comment, target, isCommentDispatch) {
     const dispatch = (this.issueDispatches.get(task.id) ?? Promise.resolve())
       .catch(() => {})
