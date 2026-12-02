@@ -1935,11 +1935,6 @@ export function App() {
         listDeviceWorkspaces(signal),
       ]);
       if (requestId !== projectsRequestRef.current) return;
-      const [nextJiraConnection, nextTemporaryTasks] = await Promise.all([
-        getJiraConnection(signal),
-        listTasks(GLOBAL_PROJECT_ID, signal),
-      ]);
-      if (requestId !== projectsRequestRef.current) return;
       setTaskboardMetadata((current) => (
         current
         && current.mode === metadata.mode
@@ -1958,15 +1953,7 @@ export function App() {
         taskboardStorage.setItem(DEVICE_WORKSPACE_PATHS_KEY, JSON.stringify(next));
         return next;
       });
-      setProjects(nextProjects.map((project) => project.id === GLOBAL_PROJECT_ID
-        ? {
-            ...project,
-            issueCount: nextTemporaryTasks.filter((task) => (
-              MAIN_STATUSES.some((status) => status === task.status)
-            )).length,
-          }
-        : project));
-      setJiraConnection(nextJiraConnection);
+      setProjects(nextProjects);
       setSelectedProjectId((current) => {
         const fromQuery = new URLSearchParams(window.location.search).get("project");
         if (fromQuery === ALL_PROJECTS_ID) return fromQuery;
@@ -1980,6 +1967,20 @@ export function App() {
       setProjectLoadError((current) => (
         current?.operation === "initial" && current.requestId === requestId ? null : current
       ));
+      const [nextJiraConnection, nextTemporaryTasks] = await Promise.allSettled([
+        getJiraConnection(signal),
+        listTasks(GLOBAL_PROJECT_ID, signal),
+      ]);
+      if (signal?.aborted || requestId !== projectsRequestRef.current) return;
+      if (nextJiraConnection.status === "fulfilled") setJiraConnection(nextJiraConnection.value);
+      if (nextTemporaryTasks.status === "fulfilled") {
+        const issueCount = nextTemporaryTasks.value.filter((task) => (
+          MAIN_STATUSES.some((status) => status === task.status)
+        )).length;
+        setProjects((current) => current.map((project) => project.id === GLOBAL_PROJECT_ID
+          ? { ...project, issueCount }
+          : project));
+      }
     } catch (error) {
       if ((error as Error).name !== "AbortError" && requestId === projectsRequestRef.current) {
         setProjectLoadError({
@@ -2043,13 +2044,9 @@ export function App() {
     ));
     try {
       const taskProjectId = projectId === ALL_PROJECTS_ID ? undefined : projectId;
-      const [nextTasks, nextArchivedTasks] = await Promise.all([
-        listTasks(taskProjectId, options.signal),
-        listArchivedTasks(taskProjectId, options.signal),
-      ]);
+      const nextTasks = await listTasks(taskProjectId, options.signal);
       if (requestId !== tasksRequestRef.current) return;
       setTasks(sortTasks(nextTasks));
-      setArchivedTasks(sortTasks(nextArchivedTasks));
       setProjects((current) => current.map((project) => {
         if (project.id !== projectId || project.source !== "jira") return project;
         const labels = [...new Set(nextTasks.flatMap((task) => task.labels))];
@@ -2061,6 +2058,9 @@ export function App() {
       setTasksLoadError((current) => (
         current?.requestId === requestId ? null : current
       ));
+      const nextArchivedTasks = await listArchivedTasks(taskProjectId, options.signal);
+      if (requestId !== tasksRequestRef.current) return;
+      setArchivedTasks(sortTasks(nextArchivedTasks));
     } catch (error) {
       if ((error as Error).name !== "AbortError" && requestId === tasksRequestRef.current) {
         setTasksLoadError({ source: "tasks", requestId, message: errorMessage(error) });
@@ -2078,6 +2078,7 @@ export function App() {
       return;
     }
     setHasLoadedTasks(false);
+    setArchivedTasks([]);
     const controller = new AbortController();
     void refreshTasks(taskScopeProjectId, { signal: controller.signal });
     return () => controller.abort();
@@ -2606,6 +2607,9 @@ export function App() {
         ...[...restoredRelations.values()].filter((task) => task.id !== saved.id),
       ]));
     });
+    if (createOptions?.runNow && failedWrites.length === 0) {
+      await openTaskInThread(saved);
+    }
   }
 
   async function moveTask(
