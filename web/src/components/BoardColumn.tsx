@@ -45,6 +45,10 @@ interface BoardColumnProps {
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
   onComplete: (task: Task) => Promise<void>;
+  onClaim: (task: Task) => Promise<void>;
+  onDispatch: (task: Task) => Promise<void>;
+  canDispatch: (task: Task) => boolean;
+  openingThreadTaskId: string | null;
   onContextMenu: (task: Task, position: { x: number; y: number }) => void;
   onDragStart: (task: Task, height: number) => void;
   onDragEnd: () => void;
@@ -78,6 +82,10 @@ export function BoardColumn({
   onEdit,
   onUpdate,
   onComplete,
+  onClaim,
+  onDispatch,
+  canDispatch,
+  openingThreadTaskId,
   onContextMenu,
   onDragStart,
   onDragEnd,
@@ -167,6 +175,10 @@ export function BoardColumn({
               onEdit={onEdit}
               onUpdate={onUpdate}
               onComplete={onComplete}
+              onClaim={task.source !== "jira" ? onClaim : undefined}
+              onDispatch={task.status === "todo" && canDispatch(task) ? onDispatch : undefined}
+              dispatchPending={openingThreadTaskId !== null}
+              dispatching={openingThreadTaskId === task.id}
               onContextMenu={onContextMenu}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}

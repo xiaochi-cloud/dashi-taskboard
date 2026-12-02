@@ -49,6 +49,10 @@ interface TaskCardProps {
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
   onComplete?: (task: Task) => Promise<void>;
+  onClaim?: (task: Task) => Promise<void>;
+  onDispatch?: (task: Task) => Promise<void>;
+  dispatchPending?: boolean;
+  dispatching?: boolean;
   onContextMenu: (task: Task, position: { x: number; y: number }) => void;
   onDragStart: (task: Task, height: number) => void;
   onDragEnd: () => void;
@@ -431,6 +435,10 @@ export function TaskCard({
   onEdit,
   onUpdate,
   onComplete,
+  onClaim,
+  onDispatch,
+  dispatchPending,
+  dispatching,
   onContextMenu,
   onDragStart,
   onDragEnd,
@@ -551,6 +559,32 @@ export function TaskCard({
       </div>
 
       <h3 id={`task-${task.id}-title`}>{task.title}</h3>
+
+      {task.status === "todo" && boardStatus === "todo" && (onClaim || onDispatch) && (
+        <div className="task-card-claim-actions">
+          {onClaim && (
+            <button
+              className="issue-run-trigger"
+              type="button"
+              disabled={completionPending || dispatching}
+              onClick={() => void onClaim(task)}
+            >
+              {text("认领", "Claim")}
+            </button>
+          )}
+          {onDispatch && (
+            <button
+              className="issue-run-trigger"
+              type="button"
+              disabled={dispatchPending || completionPending}
+              aria-busy={dispatching}
+              onClick={() => void onDispatch(task)}
+            >
+              {dispatching ? text("调度中…", "Starting…") : text("调度 AI", "Run with AI")}
+            </button>
+          )}
+        </div>
+      )}
 
       {ancestorPath ? (
         <p className="task-card-goal-path" title={ancestorTitles}>

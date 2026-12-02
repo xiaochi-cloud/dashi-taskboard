@@ -2617,7 +2617,16 @@ export function App() {
       ]));
     });
     if (createOptions?.runNow && failedWrites.length === 0) {
-      await openTaskInThread(saved);
+      await openTaskInThread(saved, canRunInPopup(saved.projectId) ? "popup" : "codex");
+    }
+  }
+
+  async function claimTask(task: Task) {
+    if (task.status !== "todo") return;
+    try {
+      await updateTaskProperties(task, { status: "in_progress", assigneeTarget: "current-user" });
+    } catch {
+      // updateTaskProperties displays the error and restores the card.
     }
   }
 
@@ -3103,12 +3112,21 @@ export function App() {
     setAiOpenThreadRequest({ threadId: thread.id, requestId: aiOpenThreadRequestSequenceRef.current });
   }
 
+  function canRunInPopup(projectId: string, binding?: CodexThreadBinding | null) {
+    return localAiChatAvailable && (binding?.codexProjectKind === "remote"
+      || (projectCodexIdentities[projectId]?.codexProjectKind !== "remote"
+        && codexProjectContextForTaskProject(projectId)?.codexProjectKind !== "remote"));
+  }
+
   async function dispatchLocalIssue(task: Task, destination: CodexRunDestination) {
     const { thread } = await dispatchIssueToCodex(task.id);
-    if (isAllProjects) openTaskDetail(task);
     setDispatchedAiThread(thread);
-    if (destination === "popup") openAiExecutionInPopup(thread);
-    else openAiExecution(thread, task.threadBinding);
+    if (destination === "popup") {
+      openAiExecutionInPopup(thread);
+    } else {
+      if (isAllProjects) openTaskDetail(task);
+      openAiExecution(thread, task.threadBinding);
+    }
   }
 
   function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
@@ -3680,6 +3698,16 @@ export function App() {
           <div ref={dragRegionRef} className="workspace-drag-region" aria-hidden="true" />
 
           <div className="header-actions">
+            {detailTask?.status === "todo" && detailTask.source !== "jira" && (
+              <button
+                className="issue-run-trigger no-drag"
+                type="button"
+                disabled={openingThreadTaskId === detailTask.id}
+                onClick={() => void claimTask(detailTask)}
+              >
+                {text("认领", "Claim")}
+              </button>
+            )}
             {detailTask && selectedProject && (
               <button
                 className="issue-run-trigger no-drag"
@@ -3693,10 +3721,7 @@ export function App() {
                 <span>{text("在 Codex 中触发", "Run in Codex")}</span>
               </button>
             )}
-            {detailTask && selectedProject && localAiChatAvailable
-              && (detailTask.threadBinding?.codexProjectKind === "remote"
-                || (projectCodexIdentities[detailTask.projectId]?.codexProjectKind !== "remote"
-                  && codexProjectContextForTaskProject(detailTask.projectId)?.codexProjectKind !== "remote")) && (
+            {detailTask && selectedProject && canRunInPopup(detailTask.projectId, detailTask.threadBinding) && (
                 <button
                   className="issue-run-trigger no-drag"
                   type="button"
@@ -4127,6 +4152,10 @@ export function App() {
                         onEdit={openTaskDetail}
                         onUpdate={updateTaskProperties}
                         onComplete={(task) => moveTask(task, "done")}
+                        onClaim={claimTask}
+                        onDispatch={(task) => openTaskInThread(task, "popup")}
+                        canDispatch={(task) => canRunInPopup(task.projectId, task.threadBinding)}
+                        openingThreadTaskId={openingThreadTaskId}
                         onContextMenu={openTaskContextMenu}
                         onDragStart={startTaskDrag}
                         onDragEnd={endTaskDrag}
@@ -4414,6 +4443,7 @@ export function App() {
           currentUser={currentUser}
           developmentScan={developmentScan}
           developmentScanLoading={developmentScanLoading}
+          canRunInPopup={editorProjectId !== null && canRunInPopup(editorProjectId)}
           onCreateLabel={(label) => persistProjectLabel(label, editorProjectId ?? selectedProjectId)}
           onCancel={(draft) => {
             setNewTaskDraft(draft ? {

@@ -8008,6 +8008,17 @@ kbd {
   z-index: 2;
 }
 
+.task-card-claim-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.task-card-claim-actions > button {
+  min-height: 28px;
+  pointer-events: auto;
+}
+
 .task-card > .board-issue-hierarchy {
   display: grid;
   gap: 6px;

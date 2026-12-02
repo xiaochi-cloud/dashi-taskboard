@@ -108,6 +108,7 @@ interface TaskEditorProps {
   currentUser: ActorIdentity;
   developmentScan: DevelopmentScan;
   developmentScanLoading: boolean;
+  canRunInPopup: boolean;
   onCreateLabel: (label: string) => Promise<void>;
   onCancel: (draft: NewTaskEditorDraft | null) => void;
   onSave: (
@@ -166,6 +167,7 @@ export function TaskEditor({
   currentUser,
   developmentScan,
   developmentScanLoading,
+  canRunInPopup,
   onCreateLabel,
   onCancel,
   onSave,
@@ -781,7 +783,9 @@ export function TaskEditor({
                   createSubmitIntentRef.current = "run";
                 }}
               >
-                {text("创建并立即调度 AI", "Create and run with AI")}
+                {canRunInPopup
+                  ? text("创建并立即调度 AI", "Create and run with AI")
+                  : text("创建并在 Codex 中触发", "Create and run in Codex")}
               </button>
               <button
                 className="button primary"
