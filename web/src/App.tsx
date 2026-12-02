@@ -30,6 +30,7 @@ import {
   listAiChatThreads,
   getAiChatCatalog,
   getCodexThreadProgress,
+  getCommentConversation,
   getJiraConnection,
   getTaskboardRevision,
   getTaskboardMetadata,
@@ -750,6 +751,22 @@ export function App() {
   const [localAiChatAvailable, setLocalAiChatAvailable] = useState(false);
   const [aiImportReadyProjectId, setAiImportReadyProjectId] = useState<string | null>(null);
   const [aiThreads, setAiThreads] = useState<AiChatThread[]>([]);
+  const [commentPreview, setCommentPreview] = useState<{ taskId: string; commentId: string; title: string } | null>(null);
+  const [previewResult, setPreviewResult] = useState<
+    Awaited<ReturnType<typeof getCommentConversation>> | { error: string } | null
+  >(null);
+  useEffect(() => {
+    if (!commentPreview) return;
+    const controller = new AbortController();
+    void getCommentConversation(commentPreview.taskId, commentPreview.commentId, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setPreviewResult(result);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setPreviewResult({ error: errorMessage(error) });
+      });
+    return () => controller.abort();
+  }, [commentPreview]);
   const [dispatchedAiThread, setDispatchedAiThread] = useState<AiChatThread | null>(null);
   const [aiOpenThreadRequest, setAiOpenThreadRequest] = useState<AiChatOpenThreadRequest | null>(null);
   const aiOpenThreadRequestSequenceRef = useRef(0);
@@ -3079,35 +3096,6 @@ export function App() {
     });
   }
 
-  async function openCommentThread(threadId: string, binding?: CodexThreadBinding | null) {
-    const nativeThreadId = normalizeCodexThreadId(threadId);
-    const hostId = binding?.codexHostId ?? "local";
-    let thread: AiChatThread | undefined;
-    if (localAiChatAvailable) {
-      try {
-        const threads = await listAiChatThreads();
-        thread = threads.find((candidate) => (
-          normalizeCodexThreadId(candidate.codexThreadId) === nativeThreadId
-          && (candidate.origin.codexHostId ?? "local") === hostId
-        ));
-      } catch (error) {
-        setActionError(errorMessage(error));
-        return;
-      }
-    }
-    if (thread) {
-      aiOpenThreadRequestSequenceRef.current += 1;
-      setAiOpenThreadRequest({
-        threadId: thread.id,
-        requestId: aiOpenThreadRequestSequenceRef.current,
-      });
-    } else if (binding) {
-      openThread(binding);
-    } else {
-      openLegacyLocalThread(threadId);
-    }
-  }
-
   function expandCodexSidebar() {
     if (!embedded || window.parent === window) return;
     postEmbeddedHostMessage({ type: "taskboard:expand-sidebar" });
@@ -3867,7 +3855,12 @@ export function App() {
             )}
             onOpenThread={openThread}
             onOpenLegacyLocalThread={openLegacyLocalThread}
-            onOpenCommentThread={openCommentThread}
+            onPreviewCommentConversation={localAiChatAvailable && taskboardMetadata?.mode !== "cloud"
+              ? (commentId) => {
+                setPreviewResult(null);
+                setCommentPreview({ taskId: detailTask.id, commentId, title: detailTask.title });
+              }
+              : undefined}
             onOpenInThread={openTaskInThread}
             onOpenAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecution(detailAiThread, detailTask.threadBinding)
@@ -4379,6 +4372,24 @@ export function App() {
             ))}
           </ul>
         </details>
+      )}
+      {commentPreview && (
+        <section className="ai-chat-panel comment-conversation-preview" aria-label={text("Codex 对话记录", "Codex conversation history")}>
+          <header className="ai-chat-panel-header">
+            <strong>{commentPreview.title}</strong>
+            <button type="button" onClick={() => setCommentPreview(null)}>{text("关闭", "Close")}</button>
+          </header>
+          <div aria-live="polite">
+            {!previewResult ? <p>{text("正在读取对话…", "Loading conversation…")}</p>
+              : "error" in previewResult ? <p role="alert">{previewResult.error}</p>
+              : previewResult.messages.length ? previewResult.messages.map((message, index) => (
+                <article key={index}>
+                  <strong>{message.role === "user" ? text("用户", "User") : "Codex"}</strong>
+                  <p>{message.text}</p>
+                </article>
+              )) : <p>{text("该会话暂无消息。", "This conversation has no messages yet.")}</p>}
+          </div>
+        </section>
       )}
       <Toasts />
       </div>

@@ -134,7 +134,7 @@ interface TaskDetailProps {
   ) => Promise<RelationMutationResult>;
   onOpenThread: (binding: CodexThreadBinding) => void;
   onOpenLegacyLocalThread: (threadId: string) => void;
-  onOpenCommentThread: (threadId: string, binding?: CodexThreadBinding | null) => void;
+  onPreviewCommentConversation?: (commentId: string) => void;
   onOpenInThread: (task: Task) => void;
   onOpenAiRun?: () => void;
   onDispatchComment?: (task: Task, comment: Comment) => void;
@@ -345,11 +345,13 @@ function ConversationLink({
   threadId,
   agentPlatform,
   onOpen,
+  onPreview,
   onCopy,
 }: {
   threadId: string;
   agentPlatform?: AgentPlatform;
   onOpen?: () => void;
+  onPreview?: () => void;
   onCopy: (text: string, announcement: string) => void;
 }) {
   const { text } = useTaskboardI18n();
@@ -368,11 +370,15 @@ function ConversationLink({
         <button
           className="issue-conversation-link"
           type="button"
-          title={text("查看对话", "View conversation")}
           onClick={onOpen}
         >
           <ConversationIcon color="currentColor" size={16} />
-          <strong>{text("查看对话", "View conversation")}</strong>
+          <strong>{onPreview ? text("在 Codex 中查看", "View in Codex") : text("查看对话", "View conversation")}</strong>
+        </button>
+      )}
+      {onPreview && (
+        <button className="issue-conversation-link" type="button" onClick={onPreview}>
+          {text("在右下角查看", "View in Taskboard")}
         </button>
       )}
       <button
@@ -415,7 +421,7 @@ export function TaskDetail({
   onRemoveRelation,
   onOpenThread,
   onOpenLegacyLocalThread,
-  onOpenCommentThread,
+  onPreviewCommentConversation,
   onOpenInThread,
   onOpenAiRun,
   onDispatchComment,
@@ -1567,10 +1573,14 @@ export function TaskDetail({
                           {(comment.threadBinding || comment.legacyLocalThreadId) && (
                             <ConversationLink
                               threadId={comment.threadBinding?.threadId ?? comment.legacyLocalThreadId!}
-                              onOpen={() => onOpenCommentThread(
-                                comment.threadBinding?.threadId ?? comment.legacyLocalThreadId!,
-                                comment.threadBinding,
-                              )}
+                              onOpen={() => comment.threadBinding
+                                ? onOpenThread(comment.threadBinding)
+                                : onOpenLegacyLocalThread(comment.legacyLocalThreadId!)}
+                              onPreview={onPreviewCommentConversation && (!comment.threadBinding
+                                || (comment.threadBinding.codexProjectKind === "local"
+                                  && comment.threadBinding.codexHostId === "local"))
+                                ? () => onPreviewCommentConversation(comment.id)
+                                : undefined}
                               onCopy={onCopy}
                             />
                           )}

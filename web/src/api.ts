@@ -301,6 +301,13 @@ export async function rebindAiChatComposerReferences(
   });
 }
 
+export function getCommentConversation(taskId: string, commentId: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ taskId, commentId });
+  return request<{ messages: { role: "user" | "assistant"; text: string }[] }>(
+    `/api/local/comment-conversation?${query}`, { signal },
+  );
+}
+
 export async function listAiChatThreads(signal?: AbortSignal): Promise<AiChatThread[]> {
   const data = await request<{ threads: AiChatThread[] }>("/api/local/ai/threads", { signal });
   return data.threads;
