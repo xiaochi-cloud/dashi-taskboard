@@ -1,4 +1,5 @@
 import { agentPlatformLabel, sessionResumeCommand } from "../agentSessions";
+import type { BoardIssue } from "../boardHierarchy";
 import {
   appendUnreferencedAttachments,
   resolveInlineAttachments,
@@ -107,6 +108,7 @@ type TaskDetailError = string | readonly [string, string];
 
 interface TaskDetailProps {
   task: Task;
+  boardIssue?: BoardIssue;
   tasks: Task[];
   referenceTasks: Task[];
   currentUser: ActorIdentity;
@@ -402,6 +404,7 @@ function ConversationLink({
 
 export function TaskDetail({
   task,
+  boardIssue,
   tasks,
   referenceTasks,
   currentUser,
@@ -1746,8 +1749,9 @@ export function TaskDetail({
             <div className="detail-property-row">
               <span className="detail-property-label">{text("状态", "Status")}</span>
               <TaskPropertyPicker
-                value={currentTask.status}
-                options={TASK_STATUSES.map((status) => ({
+                value={boardIssue?.status ?? currentTask.status}
+                options={TASK_STATUSES.filter((status) => status !== "done"
+                  || !boardIssue || boardIssue.completed === boardIssue.total).map((status) => ({
                   value: status,
                   label: taskStatusLabel(language, status),
                   icon: <StatusIcon status={status} color="currentColor" size={14} />,
@@ -1759,10 +1763,10 @@ export function TaskDetail({
                 triggerContent={(
                   <>
                     <span className="task-property-trigger-icon">
-                      <StatusIcon status={currentTask.status} color="currentColor" size={14} />
+                      <StatusIcon status={boardIssue?.status ?? currentTask.status} color="currentColor" size={14} />
                     </span>
                     <span className="task-property-trigger-label">
-                      {taskStatusLabel(language, currentTask.status)}
+                      {taskStatusLabel(language, boardIssue?.status ?? currentTask.status)}
                     </span>
                   </>
                 )}

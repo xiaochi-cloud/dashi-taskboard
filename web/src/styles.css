@@ -7666,6 +7666,63 @@ kbd {
   container: issue-board-workspace / inline-size;
 }
 
+.board-goals {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 18px 10px;
+}
+
+.board-goals button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  max-width: min(365px, 82%);
+  min-height: 33px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.board-goals button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.board-goals strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-goal-action,
+.column-running-count {
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.board-goal-action {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.column-running-count {
+  margin-inline-start: 7px;
+  background: var(--surface);
+}
+
 .issue-board-layout {
   --panel-spring: linear(
     0,
@@ -7936,6 +7993,58 @@ kbd {
   z-index: 2;
 }
 
+.task-card > .board-issue-hierarchy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.board-issue-progress {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.board-issue-progress > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.board-issue-progress progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.task-card-goal-path {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.board-issue-accept {
+  justify-self: start;
+  min-height: 28px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.board-issue-accept:disabled,
+.task-card-complete:disabled {
+  cursor: default;
+  opacity: .55;
+}
+
 .card-topline {
   height: 16px;
   min-height: 16px;
@@ -7947,11 +8056,10 @@ kbd {
 }
 
 .task-card-complete {
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 49px;
-  width: 49px;
+  flex: 0 0 auto;
   height: 20px;
   margin-left: 16px;
   padding: 0 8px;
@@ -7965,10 +8073,6 @@ kbd {
   line-height: 15px;
   cursor: pointer;
   pointer-events: auto;
-}
-
-.task-card.status-in_review:hover .task-card-complete {
-  display: inline-flex;
 }
 
 .task-card-complete img {

@@ -57,6 +57,7 @@ import {
   assigneeTargetForActor,
 } from "./actors";
 import { BoardColumn } from "./components/BoardColumn";
+import { buildBoardHierarchy } from "./boardHierarchy";
 import type { AiChatOpenThreadRequest } from "./components/AiChat";
 import {
   BoardCardDisplayMenu,
@@ -2379,35 +2380,6 @@ export function App() {
     };
   }, [trackedCodexThreadIdsKey]);
 
-  const tasksByStatus = useMemo(() => {
-    return Object.fromEntries(
-      TASK_STATUSES.map((status) => [status, filteredTasks.filter((task) => task.status === status)]),
-    ) as Record<TaskStatus, Task[]>;
-  }, [filteredTasks]);
-
-  const mainBoardItems = boardDisplaySettings.mainStatuses.filter(
-    (status) => status !== "blocked"
-      || !hasLoadedTasks
-      || tasks.some((task) => task.status === "blocked"),
-  );
-  const mainColumnCount = Math.max(mainBoardItems.length, 1);
-  const mainBoardMinWidth = (mainColumnCount * 300) + ((mainColumnCount - 1) * 24);
-  const mainBoardMaxWidth = (mainColumnCount * 400) + ((mainColumnCount - 1) * 24);
-  const otherTasksColumnCount = mainColumnCount + 1;
-  const otherTasksWidth = `clamp(300px, calc(${100 / otherTasksColumnCount}% - ${(36 + (mainColumnCount * 24)) / otherTasksColumnCount}px), 400px)`;
-  const otherTaskTabs = boardDisplaySettings.sidebarStatuses;
-  const otherTaskTabsKey = otherTaskTabs.join(",");
-  const otherTasksAvailable = otherTaskTabs.length > 0;
-
-  useEffect(() => {
-    if (!otherTasksAvailable) {
-      setOtherTasksOpen(false);
-      return;
-    }
-    if (otherTaskTabs.includes(otherTasksTab)) return;
-    setOtherTasksTab(otherTaskTabs[0]);
-  }, [otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
-
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
   const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
@@ -2415,9 +2387,7 @@ export function App() {
     const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
     const unread = (task.status === "in_review" || task.status === "blocked")
       && readActivityKey !== task.activityKey;
-    const runningNativeThreadId = hostContext?.threadRunning
-      ? hostContext.threadId ?? null
-      : null;
+    const runningNativeThreadId = hostContext?.threadRunning ? hostContext.threadId ?? null : null;
     const taskThreadId = normalizeCodexThreadId(task.threadId);
     return [task.id, taskCardPresentation(
       task,
@@ -2438,6 +2408,45 @@ export function App() {
     tasks,
   ]);
 
+  const boardHierarchy = useMemo(() => buildBoardHierarchy(tasks, referenceTasks), [tasks, referenceTasks]);
+  const tasksByStatus = useMemo(() => {
+    const visible = [...boardHierarchy.issues.values()].filter(({ task, ancestors, total, status }) => (
+      !task.archivedAt
+      && (!rootScope || rootScope.has(task.id))
+      && (!total || (!ancestors.length && ["in_review", "done", "canceled", "blocked"].includes(status))
+        || (status === "in_progress" && task.status === "in_progress" && taskPresentations[task.id]?.processing.running))
+      && (matchesTaskSearch(task, search, language) || ancestors.some((parent) => matchesTaskSearch(parent, search, language)))
+      && matchesTaskFilters({ ...task, status }, filters)
+    )).sort((left, right) => taskComparator(left.task, right.task));
+    return Object.fromEntries(
+      TASK_STATUSES.map((status) => [status, visible.filter((issue) => issue.status === status).map((issue) => issue.task)]),
+    ) as Record<TaskStatus, Task[]>;
+  }, [boardHierarchy, taskComparator, rootScope, search, language, filters, taskPresentations]);
+  const boardGoals = boardHierarchy.roots.filter((issue) => issue.total > 0
+    && (issue.task.id === rootIssueId || !["done", "canceled"].includes(issue.status)));
+
+  const mainBoardItems = boardDisplaySettings.mainStatuses.filter(
+    (status) => status !== "blocked"
+      || !hasLoadedTasks
+      || tasksByStatus.blocked.length > 0,
+  );
+  const mainColumnCount = Math.max(mainBoardItems.length, 1);
+  const mainBoardMinWidth = (mainColumnCount * 300) + ((mainColumnCount - 1) * 24);
+  const mainBoardMaxWidth = (mainColumnCount * 400) + ((mainColumnCount - 1) * 24);
+  const otherTasksColumnCount = mainColumnCount + 1;
+  const otherTasksWidth = `clamp(300px, calc(${100 / otherTasksColumnCount}% - ${(36 + (mainColumnCount * 24)) / otherTasksColumnCount}px), 400px)`;
+  const otherTaskTabs = boardDisplaySettings.sidebarStatuses;
+  const otherTaskTabsKey = otherTaskTabs.join(",");
+  const otherTasksAvailable = otherTaskTabs.length > 0;
+
+  useEffect(() => {
+    if (!otherTasksAvailable) {
+      setOtherTasksOpen(false);
+      return;
+    }
+    if (otherTaskTabs.includes(otherTasksTab)) return;
+    setOtherTasksTab(otherTaskTabs[0]);
+  }, [otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
 
   function selectBoardView(view: BoardView) {
     closeContextMenu();
@@ -2618,6 +2627,7 @@ export function App() {
     beforeTaskId: string | null = null,
     useDropPosition = false,
   ) {
+    if (status === "done" && !canCompleteBoardIssue(task)) return;
     if (movingTaskId) {
       setDropTarget(null);
       setDraggedTaskId(null);
@@ -2673,6 +2683,7 @@ export function App() {
       setTasks((current) => sortTasks(current.map((candidate) =>
         candidate.id === moved.id ? moved : candidate,
       )));
+      await reopenBoardGoal(previous, moved.status);
       pushUndo(null, async () => {
         const candidate = tasksRef.current.find((current) => current.id === moved.id);
         const current = candidate && candidate.version >= moved.version ? candidate : moved;
@@ -2724,7 +2735,36 @@ export function App() {
     else void moveTask(task, destination);
   }
 
+  function canCompleteBoardIssue(task: Task) {
+    const issue = boardHierarchy.issues.get(task.id);
+    if (!issue || issue.completed === issue.total) return true;
+    setActionError(text("请先完成所有子议题，再确认此议题完成。", "Complete all sub-issues before closing this issue."));
+    return false;
+  }
+
+  async function reopenBoardGoal(task: Task, status: TaskStatus) {
+    if (task.status !== "done" || status === "done" || status === "canceled"
+      || boardHierarchy.issues.get(task.id)?.total) return;
+    let root = task;
+    while (root.relations.parent) {
+      const parent = boardHierarchy.issues.get(root.relations.parent.id)?.task;
+      if (!parent || parent.archivedAt) break;
+      root = parent;
+    }
+    if (root.id === task.id || root.status !== "done") return;
+    try {
+      const goal = await moveTaskRequest(root, "in_progress");
+      setTasks((current) => sortTasks(current.map((item) => item.id === goal.id ? goal : item)));
+    } catch (error) {
+      setActionError(errorMessage(error));
+      if (taskScopeProjectId) void refreshTasks(taskScopeProjectId, { quiet: true });
+    }
+  }
+
   async function updateTaskProperties(task: Task, changes: Partial<TaskDraft>): Promise<Task> {
+    if (changes.status === "done" && !canCompleteBoardIssue(task)) {
+      throw new Error(text("请先完成所有子议题，再确认此议题完成。", "Complete all sub-issues before closing this issue."));
+    }
     const previous = task;
     const { assigneeTarget, ...taskChanges } = changes;
     const optimisticAssignee = assigneeTarget
@@ -2746,6 +2786,7 @@ export function App() {
       setTasks((current) => sortTasks(current.map((candidate) =>
         candidate.id === updated.id ? updated : candidate,
       )));
+      await reopenBoardGoal(previous, updated.status);
       const previousAssigneeTarget = assigneeTargetForActor(previous.assignee, currentUser);
       if (!assigneeTarget || previousAssigneeTarget) {
         pushUndo(
@@ -3859,6 +3900,7 @@ export function App() {
           <TaskDetail
             key={detailTask.id}
             task={detailTask}
+            boardIssue={boardHierarchy.issues.get(detailTask.id)}
             tasks={tasks.filter((task) => task.projectId === detailTask.projectId)}
             referenceTasks={referenceTasks.filter((task) => task.projectId === detailTask.projectId)}
             currentUser={currentUser}
@@ -3986,6 +4028,25 @@ export function App() {
             />
           </Suspense>
         ) : (
+          <>
+          {boardGoals.length > 0 && (
+            <nav className="board-goals" aria-label={text("按目标查看执行项", "View work by goal")}>
+              <button type="button" aria-pressed={!rootIssue} onClick={() => setRootIssueId(null)}>
+                {text("全部目标", "All goals")}
+              </button>
+              {boardGoals.map(({ task, completed, total, awaitingReview, status }) => (
+                <button key={task.id} type="button" aria-pressed={rootIssueId === task.id}
+                  onClick={() => setRootIssueId(task.id)}>
+                  <span>{task.externalKey ?? task.identifier}</span>
+                  <strong title={task.title}>{task.title}</strong>
+                  <span>{completed}/{total}</span>
+                  {status === "in_review"
+                    ? <span className="board-goal-action">{text("待验收", "Ready for acceptance")}</span>
+                    : awaitingReview > 0 && <span className="board-goal-action">{text(`${awaitingReview} 项待确认`, `${awaitingReview} to review`)}</span>}
+                </button>
+              ))}
+            </nav>
+          )}
           <div
             className={`issue-board-layout${otherTasksAvailable && otherTasksVisible ? " has-other-tasks" : ""}`}
             data-main-columns={mainBoardItems.length}
@@ -4026,10 +4087,13 @@ export function App() {
                         }}
                         status={item}
                         tasks={tasksByStatus[item]}
+                        hierarchy={boardHierarchy.issues}
                         presentations={taskPresentations}
                         emptyMessage={hasActiveTaskFilters
                           ? text("当前筛选下无匹配议题", "No issues match the current filters")
-                          : text("暂无议题", "No issues")}
+                          : item === "in_progress" ? text("暂无处理中执行项", "No items in progress")
+                            : item === "in_review" ? text("暂无待确认事项", "Nothing to review")
+                              : text("暂无议题", "No issues")}
                         isDropTarget={dropTarget === item}
                         draggedTaskId={draggedTaskId}
                         draggedTaskHeight={draggedTaskHeight}
@@ -4064,6 +4128,7 @@ export function App() {
                     activeTab={otherTasksTab}
                     tabs={otherTaskTabs}
                     tasksByStatus={tasksByStatus}
+                    hierarchy={boardHierarchy.issues}
                     archivedTasks={filteredArchivedTasks}
                     presentations={taskPresentations}
                     hasActiveFilters={hasActiveTaskFilters}
@@ -4090,6 +4155,7 @@ export function App() {
                     onDelete={setPendingArchivedTaskDelete}
                     onEdit={openTaskDetail}
                     onUpdate={updateTaskProperties}
+                    onComplete={(task) => moveTask(task, "done")}
                     onContextMenu={openTaskContextMenu}
                     onDragStart={startTaskDrag}
                     onDragEnd={endTaskDrag}
@@ -4101,6 +4167,7 @@ export function App() {
               </>
             )}
           </div>
+          </>
         )}
       </main>
 

@@ -1,4 +1,5 @@
 import type { CSSProperties, DragEvent } from "react";
+import type { BoardIssue } from "../boardHierarchy";
 import { useTaskCardDragPreview } from "../useTaskCardDragPreview";
 import type { ActorIdentity, Task, TaskDraft, TaskStatus } from "../types";
 import type { TaskCardPresentation, TaskConversationItem } from "../taskConversations";
@@ -134,6 +135,7 @@ interface OtherTasksPanelProps {
   activeTab: OtherTaskTab;
   tabs: readonly OtherTaskTab[];
   tasksByStatus: Record<TaskStatus, Task[]>;
+  hierarchy: Map<string, BoardIssue>;
   archivedTasks: Task[];
   presentations: Record<string, TaskCardPresentation>;
   hasActiveFilters: boolean;
@@ -158,6 +160,7 @@ interface OtherTasksPanelProps {
   onDelete: (task: Task) => void;
   onEdit: (task: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
+  onComplete: (task: Task) => Promise<void>;
   onContextMenu: (task: Task, position: { x: number; y: number }) => void;
   onDragStart: (task: Task, height: number) => void;
   onDragEnd: () => void;
@@ -171,6 +174,7 @@ export function OtherTasksPanel({
   activeTab,
   tabs,
   tasksByStatus,
+  hierarchy,
   archivedTasks,
   presentations,
   hasActiveFilters,
@@ -195,6 +199,7 @@ export function OtherTasksPanel({
   onDelete,
   onEdit,
   onUpdate,
+  onComplete,
   onContextMenu,
   onDragStart,
   onDragEnd,
@@ -304,11 +309,13 @@ export function OtherTasksPanel({
             <TaskCard
               key={task.id}
               task={task}
+              issue={hierarchy.get(task.id)}
               variant="sidebar"
               presentation={presentations[task.id]}
               isDragging={draggedTaskId === task.id}
               dragShift={dragShift}
               isMoving={movingTaskId === task.id}
+              completionPending={movingTaskId !== null}
               isSettling={settlingTaskId === task.id}
               isContextMenuOpen={contextMenuTaskId === task.id}
               availableLabels={availableLabels}
@@ -320,6 +327,7 @@ export function OtherTasksPanel({
               onCreateLabel={(label) => onCreateLabel(label, task.projectId)}
               onEdit={onEdit}
               onUpdate={onUpdate}
+              onComplete={onComplete}
               onContextMenu={onContextMenu}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}

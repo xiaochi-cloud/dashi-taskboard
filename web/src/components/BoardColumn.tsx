@@ -1,4 +1,5 @@
 import type { DragEvent } from "react";
+import type { BoardIssue } from "../boardHierarchy";
 import { useTaskCardDragPreview } from "../useTaskCardDragPreview";
 import type { ActorIdentity, Task, TaskDraft, TaskStatus } from "../types";
 import { taskStatusLabel, useTaskboardI18n } from "../i18n";
@@ -23,6 +24,7 @@ interface BoardColumnProps {
   scrollRef: (element: HTMLDivElement | null) => void;
   status: TaskStatus;
   tasks: Task[];
+  hierarchy: Map<string, BoardIssue>;
   presentations: Record<string, TaskCardPresentation>;
   emptyMessage: string;
   isDropTarget: boolean;
@@ -55,6 +57,7 @@ export function BoardColumn({
   scrollRef,
   status,
   tasks,
+  hierarchy,
   presentations,
   emptyMessage,
   isDropTarget,
@@ -85,6 +88,9 @@ export function BoardColumn({
   const { language, text } = useTaskboardI18n();
   const details = STATUS_DETAILS[status];
   const label = taskStatusLabel(language, status);
+  const runningCount = status === "in_progress"
+    ? tasks.filter((task) => presentations[task.id]?.processing.running).length
+    : 0;
   const { findDropBefore, clearDropPreview, updateDropPreview, leaveDropPreview, getTaskDragShift } =
     useTaskCardDragPreview({ tasks, draggedTaskId, draggedTaskHeight, isDropTarget });
 
@@ -117,6 +123,9 @@ export function BoardColumn({
           <h2 id={`column-${status}`}>
             {label}{tasks.length > 0 ? ` ${tasks.length}` : ""}
           </h2>
+          {status === "in_progress" && tasks.length > 0 && (
+            <span className="column-running-count">{text(`正在执行 ${runningCount}`, `Running ${runningCount}`)}</span>
+          )}
         </div>
         {createEnabled && (
           <div className="column-actions">
@@ -140,10 +149,12 @@ export function BoardColumn({
             <TaskCard
               key={task.id}
               task={task}
+              issue={hierarchy.get(task.id)}
               presentation={presentations[task.id]}
               isDragging={draggedTaskId === task.id}
               dragShift={dragShift}
               isMoving={movingTaskId === task.id}
+              completionPending={movingTaskId !== null}
               isSettling={settlingTaskId === task.id}
               isContextMenuOpen={contextMenuTaskId === task.id}
               availableLabels={availableLabels}
