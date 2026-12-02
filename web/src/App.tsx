@@ -3079,6 +3079,24 @@ export function App() {
     });
   }
 
+  function openCommentThread(threadId: string, binding?: CodexThreadBinding | null) {
+    const thread = aiThreads.find((candidate) => (
+      normalizeCodexThreadId(candidate.codexThreadId) === normalizeCodexThreadId(threadId)
+      && (candidate.origin.codexHostId ?? "local") === (binding?.codexHostId ?? "local")
+    ));
+    if (thread) {
+      aiOpenThreadRequestSequenceRef.current += 1;
+      setAiOpenThreadRequest({
+        threadId: thread.id,
+        requestId: aiOpenThreadRequestSequenceRef.current,
+      });
+    } else if (binding) {
+      openThread(binding);
+    } else {
+      openLegacyLocalThread(threadId);
+    }
+  }
+
   function expandCodexSidebar() {
     if (!embedded || window.parent === window) return;
     postEmbeddedHostMessage({ type: "taskboard:expand-sidebar" });
@@ -3838,6 +3856,7 @@ export function App() {
             )}
             onOpenThread={openThread}
             onOpenLegacyLocalThread={openLegacyLocalThread}
+            onOpenCommentThread={openCommentThread}
             onOpenInThread={openTaskInThread}
             onOpenAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecution(detailAiThread, detailTask.threadBinding)

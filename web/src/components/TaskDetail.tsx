@@ -134,6 +134,7 @@ interface TaskDetailProps {
   ) => Promise<RelationMutationResult>;
   onOpenThread: (binding: CodexThreadBinding) => void;
   onOpenLegacyLocalThread: (threadId: string) => void;
+  onOpenCommentThread: (threadId: string, binding?: CodexThreadBinding | null) => void;
   onOpenInThread: (task: Task) => void;
   onOpenAiRun?: () => void;
   onDispatchComment?: (task: Task, comment: Comment) => void;
@@ -414,6 +415,7 @@ export function TaskDetail({
   onRemoveRelation,
   onOpenThread,
   onOpenLegacyLocalThread,
+  onOpenCommentThread,
   onOpenInThread,
   onOpenAiRun,
   onDispatchComment,
@@ -1565,9 +1567,10 @@ export function TaskDetail({
                           {(comment.threadBinding || comment.legacyLocalThreadId) && (
                             <ConversationLink
                               threadId={comment.threadBinding?.threadId ?? comment.legacyLocalThreadId!}
-                              onOpen={() => comment.threadBinding
-                                ? onOpenThread(comment.threadBinding)
-                                : onOpenLegacyLocalThread(comment.legacyLocalThreadId!)}
+                              onOpen={() => onOpenCommentThread(
+                                comment.threadBinding?.threadId ?? comment.legacyLocalThreadId!,
+                                comment.threadBinding,
+                              )}
                               onCopy={onCopy}
                             />
                           )}
