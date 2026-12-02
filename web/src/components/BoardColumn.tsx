@@ -88,6 +88,9 @@ export function BoardColumn({
   const { language, text } = useTaskboardI18n();
   const details = STATUS_DETAILS[status];
   const label = taskStatusLabel(language, status);
+  const runningCount = status === "in_progress"
+    ? tasks.filter((task) => presentations[task.id]?.processing.running).length
+    : 0;
   const { findDropBefore, clearDropPreview, updateDropPreview, leaveDropPreview, getTaskDragShift } =
     useTaskCardDragPreview({ tasks, draggedTaskId, draggedTaskHeight, isDropTarget });
 
@@ -120,6 +123,9 @@ export function BoardColumn({
           <h2 id={`column-${status}`}>
             {label}{tasks.length > 0 ? ` ${tasks.length}` : ""}
           </h2>
+          {status === "in_progress" && tasks.length > 0 && (
+            <span className="column-running-count">{text(`正在执行 ${runningCount}`, `Running ${runningCount}`)}</span>
+          )}
         </div>
         {createEnabled && (
           <div className="column-actions">

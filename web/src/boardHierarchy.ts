@@ -3,19 +3,14 @@ import type { Task, TaskStatus } from "./types";
 export interface BoardIssue {
   task: Task;
   children: BoardIssue[];
+  ancestors: Task[];
   status: TaskStatus;
   total: number;
   completed: number;
   awaitingReview: number;
-  reveal: boolean;
 }
 
-export function buildBoardHierarchy(
-  tasks: Task[],
-  referenceTasks: Task[],
-  matches: (task: Task, status: TaskStatus) => boolean,
-  revealMatches: boolean,
-) {
+export function buildBoardHierarchy(tasks: Task[], referenceTasks: Task[]) {
   const activeIds = new Set(tasks.map((task) => task.id));
   const childrenByParent = new Map<string, Task[]>();
   for (const task of referenceTasks) {
@@ -27,12 +22,12 @@ export function buildBoardHierarchy(
   }
   const issues = new Map<string, BoardIssue>();
 
-  function build(task: Task): BoardIssue {
+  function build(task: Task, ancestors: Task[]): BoardIssue {
     const existing = issues.get(task.id);
     if (existing) return existing;
     const children = (childrenByParent.get(task.id) ?? [])
       .filter((child) => !task.archivedAt || child.archivedAt)
-      .map(build);
+      .map((child) => build(child, [...ancestors, task]));
     const effectiveChildren = children.filter((child) => child.status !== "canceled");
     const total = effectiveChildren.reduce((sum, child) => sum + (child.children.length ? child.total : 1), 0);
     const completed = effectiveChildren.reduce((sum, child) => sum
@@ -48,15 +43,14 @@ export function buildBoardHierarchy(
         || effectiveChildren.some((child) => !["backlog", "todo"].includes(child.status))
       )) status = "in_progress";
     }
-    const reveal = revealMatches && children.some((child) => matches(child.task, child.status) || child.reveal);
-    const issue = { task, children, status, total, completed, awaitingReview, reveal };
+    const issue = { task, children, ancestors, status, total, completed, awaitingReview };
     issues.set(task.id, issue);
     return issue;
   }
 
-  const roots = tasks.filter((task) => !activeIds.has(task.relations.parent?.id ?? "")).map(build);
+  const roots = tasks.filter((task) => !activeIds.has(task.relations.parent?.id ?? "")).map((task) => build(task, []));
   return {
     issues,
-    roots: roots.filter(({ task, status, reveal }) => matches(task, status) || reveal),
+    roots,
   };
 }

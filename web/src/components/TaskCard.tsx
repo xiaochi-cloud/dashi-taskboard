@@ -12,7 +12,7 @@ import {
   type TaskPriority,
 } from "../types";
 import { labelPresentation } from "../labels";
-import { taskPriorityLabel, taskStatusLabel, useTaskboardI18n } from "../i18n";
+import { taskPriorityLabel, useTaskboardI18n } from "../i18n";
 import { CODEX_AGENT_ACTOR, actorKey, assigneeTargetForActor, assigneeWorkflowHint } from "../actors";
 import type {
   TaskCardPresentation,
@@ -20,7 +20,7 @@ import type {
 } from "../taskConversations";
 import { ActorAvatar } from "./ActorAvatar";
 import { LinearIcon } from "./LinearIcon";
-import { DueDateIcon, PriorityIcon, ProjectIcon, StatusIcon } from "./SemanticIcons";
+import { DueDateIcon, PriorityIcon, ProjectIcon } from "./SemanticIcons";
 import type { BoardIssue } from "../boardHierarchy";
 import { LabelPicker } from "./LabelPicker";
 import { TaskPropertyPicker } from "./TaskPropertyPicker";
@@ -53,51 +53,6 @@ interface TaskCardProps {
   onDragStart: (task: Task, height: number) => void;
   onDragEnd: () => void;
   onOpenConversation: (conversation: TaskConversationItem) => void;
-}
-
-function BoardIssueChildren({ issue, onEdit, onComplete, completionPending }: {
-  issue: BoardIssue;
-  onEdit: (task: Task) => void;
-  onComplete?: (task: Task) => Promise<void>;
-  completionPending: boolean;
-}) {
-  const { language, text } = useTaskboardI18n();
-  return (
-    <details className="board-issue-children" open={issue.reveal || undefined}>
-      <summary>{text("子议题", "Sub-issues")} <span>{issue.children.length}</span></summary>
-      <ul>
-        {issue.children.map((child) => {
-          const { task, status } = child;
-          const identifier = task.externalKey ?? task.identifier;
-          return (
-            <li key={task.id}>
-              <div className="board-issue-child">
-                <StatusIcon status={status} color="currentColor" size={13} />
-                <button type="button" className="board-issue-child-title" onClick={() => onEdit(task)}>
-                  <span>{identifier}</span> {task.title}
-                </button>
-                <span className="board-issue-child-status">
-                  {child.total ? `${child.completed}/${child.total}` : taskStatusLabel(language, status)}
-                </span>
-                {status === "in_review" && !task.archivedAt && onComplete && (
-                  <button
-                    className="board-issue-child-complete"
-                    type="button"
-                    disabled={completionPending}
-                    aria-label={text(`确认 ${identifier} 完成`, `Confirm ${identifier} complete`)}
-                    onClick={() => void onComplete(task)}
-                  >{text("确认", "Confirm")}</button>
-                )}
-              </div>
-              {child.children.length > 0 && (
-                <BoardIssueChildren issue={child} onEdit={onEdit} onComplete={onComplete} completionPending={completionPending} />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </details>
-  );
 }
 
 interface TaskCardMarkdownNode {
@@ -243,7 +198,10 @@ function ProcessingProgress({
   );
 }
 
-function ProcessingLabel({ processing }: { processing: TaskCardPresentation["processing"] }) {
+function ProcessingLabel({ processing, agentWork }: {
+  processing: TaskCardPresentation["processing"];
+  agentWork: boolean;
+}) {
   const { text } = useTaskboardI18n();
   const { running, startedAt } = processing;
   const [now, setNow] = useState(Date.now);
@@ -257,24 +215,26 @@ function ProcessingLabel({ processing }: { processing: TaskCardPresentation["pro
   return (
     <span className="task-processing-label">
       {running
-        ? (elapsed ? text(`已处理 ${elapsed}...`, `Processing for ${elapsed}...`) : text("正在处理...", "Processing..."))
-        : text("暂停处理", "Processing paused")}
+        ? (elapsed ? text(`正在执行 · ${elapsed}`, `Running · ${elapsed}`) : text("正在执行", "Running"))
+        : agentWork ? text("暂无运行信号", "No active run signal") : text("人工处理中", "In progress · Manual")}
     </span>
   );
 }
 
 function ProcessingStatusRow({
   presentation,
+  agentWork,
   onOpenConversation,
 }: {
   presentation: TaskCardPresentation;
+  agentWork: boolean;
   onOpenConversation: (conversation: TaskConversationItem) => void;
 }) {
   const running = presentation.processing.running;
   return (
     <div className={`task-processing-row${running ? " is-running" : " is-paused"}`}>
       {running && <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />}
-      <ProcessingLabel processing={presentation.processing} />
+      <ProcessingLabel processing={presentation.processing} agentWork={agentWork} />
       <span className="task-processing-spacer" aria-hidden="true" />
       {presentation.conversations.length > 0 && (
         <TaskConversationMenu
@@ -480,6 +440,8 @@ export function TaskCard({
   const displayIdentifier = task.externalKey ?? task.identifier;
   const boardStatus = issue?.status ?? task.status;
   const grouped = Boolean(issue?.total);
+  const ancestorPath = issue?.ancestors.map((ancestor) => ancestor.externalKey ?? ancestor.identifier).join(" › ");
+  const ancestorTitles = issue?.ancestors.map((ancestor) => ancestor.title).join(" › ");
   const [propertyMenu, setPropertyMenu] = useState<"priority" | "labels" | "assignee" | null>(null);
   const [savingProperty, setSavingProperty] = useState<"priority" | "labels" | "dueDate" | "assignee" | null>(null);
   const creator: ActorIdentity = {
@@ -570,7 +532,7 @@ export function TaskCard({
             }}
           >
             <img src={completeIcon} alt="" aria-hidden="true" />
-            <span>{text("完成", "Complete")}</span>
+            <span>{text("确认完成", "Confirm")}</span>
           </button>
         )}
         {variant === "sidebar" && (
@@ -590,7 +552,11 @@ export function TaskCard({
 
       <h3 id={`task-${task.id}-title`}>{task.title}</h3>
 
-      {parent && !issue && (
+      {ancestorPath ? (
+        <p className="task-card-goal-path" title={ancestorTitles}>
+          {text("目标", "Goal")} · {ancestorPath}
+        </p>
+      ) : parent && !issue && (
         <p className="task-card-description" title={parent.title}>
           {text("父任务", "Parent")} · {parent.externalKey ?? parent.identifier} · {parent.title}
         </p>
@@ -606,7 +572,6 @@ export function TaskCard({
               <progress max={issue.total} value={issue.completed} aria-label={text("执行项完成进度", "Action item progress")} />
             </div>
           )}
-          <BoardIssueChildren issue={issue} onEdit={onEdit} onComplete={onComplete} completionPending={completionPending} />
           {grouped && boardStatus === "in_review" && onComplete && (
             <button className="board-issue-accept" type="button" disabled={completionPending} onClick={() => void onComplete(task)}>
               {text("确认目标完成", "Confirm goal complete")}
@@ -690,6 +655,7 @@ export function TaskCard({
           <ProcessingProgress presentation={presentation} />
           <ProcessingStatusRow
             presentation={presentation}
+            agentWork={task.assignee.type === "agent" || presentation.conversations.length > 0}
             onOpenConversation={onOpenConversation}
           />
         </>

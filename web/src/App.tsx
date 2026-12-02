@@ -2379,20 +2379,50 @@ export function App() {
     };
   }, [trackedCodexThreadIdsKey]);
 
-  const boardHierarchy = useMemo(() => buildBoardHierarchy(
+  const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
+  const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
+  const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
+    const storageKey = issueReadStorageKey(issueReadMode, task);
+    const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
+    const unread = (task.status === "in_review" || task.status === "blocked")
+      && readActivityKey !== task.activityKey;
+    const runningNativeThreadId = hostContext?.threadRunning ? hostContext.threadId ?? null : null;
+    const taskThreadId = normalizeCodexThreadId(task.threadId);
+    return [task.id, taskCardPresentation(
+      task,
+      aiThreadsByTask.get(task.id) ?? [],
+      unread,
+      runningNativeThreadId,
+      hostContext?.threadTodoProgress ?? null,
+      taskThreadId ? codexThreadProgress[taskThreadId] ?? null : undefined,
+    )];
+  })) as Record<string, TaskCardPresentation>, [
+    aiThreadsByTask,
+    codexThreadProgress,
+    hostContext?.threadId,
+    hostContext?.threadRunning,
+    hostContext?.threadTodoProgress,
+    issueReadMode,
+    readActivityKeys,
     tasks,
-    referenceTasks,
-    (task, status) => (!task.archivedAt && (!rootScope || rootScope.has(task.id)))
-      && matchesTaskSearch(task, search, language)
-      && matchesTaskFilters({ ...task, status }, filters),
-    Boolean(search.trim()) || activeFilterCount > 0,
-  ), [tasks, referenceTasks, rootScope, search, language, filters, activeFilterCount]);
+  ]);
+
+  const boardHierarchy = useMemo(() => buildBoardHierarchy(tasks, referenceTasks), [tasks, referenceTasks]);
   const tasksByStatus = useMemo(() => {
-    const roots = [...boardHierarchy.roots].sort((left, right) => taskComparator(left.task, right.task));
+    const visible = [...boardHierarchy.issues.values()].filter(({ task, ancestors, total, status }) => (
+      !task.archivedAt
+      && (!rootScope || rootScope.has(task.id))
+      && (!total || (!ancestors.length && ["in_review", "done", "canceled", "blocked"].includes(status))
+        || (status === "in_progress" && task.status === "in_progress" && taskPresentations[task.id]?.processing.running))
+      && (matchesTaskSearch(task, search, language) || ancestors.some((parent) => matchesTaskSearch(parent, search, language)))
+      && matchesTaskFilters({ ...task, status }, filters)
+    )).sort((left, right) => taskComparator(left.task, right.task));
     return Object.fromEntries(
-      TASK_STATUSES.map((status) => [status, roots.filter((issue) => issue.status === status).map((issue) => issue.task)]),
+      TASK_STATUSES.map((status) => [status, visible.filter((issue) => issue.status === status).map((issue) => issue.task)]),
     ) as Record<TaskStatus, Task[]>;
-  }, [boardHierarchy, taskComparator]);
+  }, [boardHierarchy, taskComparator, rootScope, search, language, filters, taskPresentations]);
+  const boardGoals = boardHierarchy.roots.filter((issue) => issue.total > 0
+    && (issue.task.id === rootIssueId || !["done", "canceled"].includes(issue.status)));
 
   const mainBoardItems = boardDisplaySettings.mainStatuses.filter(
     (status) => status !== "blocked"
@@ -2416,37 +2446,6 @@ export function App() {
     if (otherTaskTabs.includes(otherTasksTab)) return;
     setOtherTasksTab(otherTaskTabs[0]);
   }, [otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
-
-  const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
-  const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
-  const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
-    const storageKey = issueReadStorageKey(issueReadMode, task);
-    const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
-    const unread = (task.status === "in_review" || task.status === "blocked")
-      && readActivityKey !== task.activityKey;
-    const runningNativeThreadId = hostContext?.threadRunning
-      ? hostContext.threadId ?? null
-      : null;
-    const taskThreadId = normalizeCodexThreadId(task.threadId);
-    return [task.id, taskCardPresentation(
-      task,
-      aiThreadsByTask.get(task.id) ?? [],
-      unread,
-      runningNativeThreadId,
-      hostContext?.threadTodoProgress ?? null,
-      taskThreadId ? codexThreadProgress[taskThreadId] ?? null : undefined,
-    )];
-  })) as Record<string, TaskCardPresentation>, [
-    aiThreadsByTask,
-    codexThreadProgress,
-    hostContext?.threadId,
-    hostContext?.threadRunning,
-    hostContext?.threadTodoProgress,
-    issueReadMode,
-    readActivityKeys,
-    tasks,
-  ]);
-
 
   function selectBoardView(view: BoardView) {
     closeContextMenu();
@@ -4012,6 +4011,25 @@ export function App() {
             />
           </Suspense>
         ) : (
+          <>
+          {boardGoals.length > 0 && (
+            <nav className="board-goals" aria-label={text("按目标查看执行项", "View work by goal")}>
+              <button type="button" aria-pressed={!rootIssue} onClick={() => setRootIssueId(null)}>
+                {text("全部目标", "All goals")}
+              </button>
+              {boardGoals.map(({ task, completed, total, awaitingReview, status }) => (
+                <button key={task.id} type="button" aria-pressed={rootIssueId === task.id}
+                  onClick={() => setRootIssueId(task.id)}>
+                  <span>{task.externalKey ?? task.identifier}</span>
+                  <strong title={task.title}>{task.title}</strong>
+                  <span>{completed}/{total}</span>
+                  {status === "in_review"
+                    ? <span className="board-goal-action">{text("待验收", "Ready for acceptance")}</span>
+                    : awaitingReview > 0 && <span className="board-goal-action">{text(`${awaitingReview} 项待确认`, `${awaitingReview} to review`)}</span>}
+                </button>
+              ))}
+            </nav>
+          )}
           <div
             className={`issue-board-layout${otherTasksAvailable && otherTasksVisible ? " has-other-tasks" : ""}`}
             data-main-columns={mainBoardItems.length}
@@ -4056,7 +4074,9 @@ export function App() {
                         presentations={taskPresentations}
                         emptyMessage={hasActiveTaskFilters
                           ? text("当前筛选下无匹配议题", "No issues match the current filters")
-                          : text("暂无议题", "No issues")}
+                          : item === "in_progress" ? text("暂无处理中执行项", "No items in progress")
+                            : item === "in_review" ? text("暂无待确认事项", "Nothing to review")
+                              : text("暂无议题", "No issues")}
                         isDropTarget={dropTarget === item}
                         draggedTaskId={draggedTaskId}
                         draggedTaskHeight={draggedTaskHeight}
@@ -4130,6 +4150,7 @@ export function App() {
               </>
             )}
           </div>
+          </>
         )}
       </main>
 
