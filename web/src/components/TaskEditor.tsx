@@ -78,6 +78,7 @@ export interface NewTaskRelationDraft {
 
 export interface NewTaskCreateOptions {
   keepOpen: boolean;
+  runNow: boolean;
   relations: NewTaskRelationDraft;
 }
 
@@ -175,7 +176,7 @@ export function TaskEditor({
   const backdropPointerRef = useRef({ down: false, up: false });
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const descriptionComposerRef = useRef<InlineMediaComposerHandle>(null);
-  const createSubmitIntentRef = useRef(false);
+  const createSubmitIntentRef = useRef<"create" | "run" | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(initialDraft?.title ?? "");
   const [descriptionSegments, setDescriptionSegments] = useState<InlineMediaSegment[]>(
@@ -347,8 +348,10 @@ export function TaskEditor({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!createSubmitIntentRef.current) return;
-    createSubmitIntentRef.current = false;
+    const intent = createSubmitIntentRef.current;
+    createSubmitIntentRef.current = null;
+    if (!intent || saving) return;
+    const keepOpen = createMore && intent === "create";
     if (projectOptions && !projectId) {
       setError(["请选择项目。", "Select a project."]);
       return;
@@ -387,10 +390,11 @@ export function TaskEditor({
         dueDate: dueDate || null,
         recurrence,
       }, inlineMediaFiles(descriptionSegments), inlineMediaImages(descriptionSegments), {
-        keepOpen: createMore,
+        keepOpen,
+        runNow: intent === "run",
         relations: { parentId, relatedIds, subIssueIds },
       });
-      if (createMore) {
+      if (keepOpen) {
         setTitle("");
         setDescriptionSegments(createInlineMediaSegments());
         setSubIssueIds([]);
@@ -414,7 +418,7 @@ export function TaskEditor({
     if (event.key !== "Enter") return;
     if (event.metaKey || event.ctrlKey) {
       event.preventDefault();
-      createSubmitIntentRef.current = true;
+      createSubmitIntentRef.current = "create";
       event.currentTarget.requestSubmit();
       return;
     }
@@ -770,11 +774,21 @@ export function TaskEditor({
                 </button>
               </div>
               <button
+                className="button secondary"
+                type="submit"
+                disabled={saving}
+                onClick={() => {
+                  createSubmitIntentRef.current = "run";
+                }}
+              >
+                {text("创建并立即调度 AI", "Create and run with AI")}
+              </button>
+              <button
                 className="button primary"
                 type="submit"
                 disabled={saving}
                 onClick={() => {
-                  createSubmitIntentRef.current = true;
+                  createSubmitIntentRef.current = "create";
                 }}
               >
                 {saving
