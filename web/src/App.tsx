@@ -3056,10 +3056,12 @@ export function App() {
   function dispatchTaskComment(task: Task, comment: { id: string }) {
     void dispatchIssueToCodex(task.id, comment.id).then(({ thread }) => {
       setDispatchedAiThread(thread);
-      showToast(text("评论已交给 Codex。", "Comment sent to Codex."), {
-        label: text("在 Codex 中查看", "View in Codex"),
-        run: () => openAiExecution(thread, task.threadBinding),
+      aiOpenThreadRequestSequenceRef.current += 1;
+      setAiOpenThreadRequest({
+        threadId: thread.id,
+        requestId: aiOpenThreadRequestSequenceRef.current,
       });
+      showToast(text("评论已交给 Codex。", "Comment sent to Codex."));
     }, (error) => {
       const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
         ? text(
