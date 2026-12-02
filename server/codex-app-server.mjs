@@ -346,6 +346,7 @@ export class CodexHostAppServer {
       if (message.error) {
         pending.reject(new CodexAppServerError(
           `Codex host rejected '${pending.method}': ${message.error}`,
+          { message: message.error },
         ));
       } else {
         pending.resolve(message.result);

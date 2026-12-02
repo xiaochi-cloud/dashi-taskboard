@@ -1607,6 +1607,7 @@ export function createTaskboardServer(options = {}) {
     manageTaskboardSkillPath: resolved.skillPath,
     processEnv: codexProcessEnvironment,
     resolveContext: resolveAiChatContext,
+    hasCodexHostBridge: options.hasCodexHostBridge,
     remoteAppServerFactory: options.remoteAppServerFactory,
   });
   const projectSummary = new ProjectSummaryService({

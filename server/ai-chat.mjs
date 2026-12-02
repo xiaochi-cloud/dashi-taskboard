@@ -170,6 +170,7 @@ export class AiChatService {
     });
     this.remoteAppServerFactory = options.remoteAppServerFactory
       ?? ((hostId) => new CodexHostAppServer({ hostId }));
+    this.hasCodexHostBridge = options.hasCodexHostBridge;
     this.remoteRuntimes = new Map();
     this.resolveContext = options.resolveContext ?? (async (projectId, issueId) => {
       const resolved = await resolveAiWorkspace(projectId, this.codexStatePath, this.database);
@@ -199,9 +200,13 @@ export class AiChatService {
     if (target?.codexProjectKind !== "remote") {
       return { appServer: this.appServer, composerCatalog: this.composerCatalog };
     }
-    let runtime = this.remoteRuntimes.get(target.codexHostId);
+    return this.#runtimeForHost(target.codexHostId);
+  }
+
+  #runtimeForHost(hostId) {
+    let runtime = this.remoteRuntimes.get(hostId);
     if (runtime) return runtime;
-    const appServer = this.remoteAppServerFactory(target.codexHostId);
+    const appServer = this.remoteAppServerFactory(hostId);
     const composerCatalog = new ComposerCatalog({
       appServer,
       issueSlashCommands: () => loadSlashCommands(),
@@ -211,7 +216,7 @@ export class AiChatService {
       this.#handleAppServerNotification(appServer, notification);
     });
     runtime = { appServer, composerCatalog, unsubscribe };
-    this.remoteRuntimes.set(target.codexHostId, runtime);
+    this.remoteRuntimes.set(hostId, runtime);
     return runtime;
   }
 
@@ -322,7 +327,12 @@ export class AiChatService {
           throw new ApiError(409, "THREAD_BUSY", "The issue has a running Codex turn");
         }
         const prompt = buildCodexPrompt(thread, { message }, this.manageTaskboardSkillPath);
-        const appServer = this.#runtimeForTarget(resolved).appServer;
+        // Bound local feedback must use the desktop host that owns the conversation.
+        const useNativeLocalThread = isCommentDispatch && Boolean(codexThreadId)
+          && !target && this.hasCodexHostBridge;
+        const { appServer } = useNativeLocalThread
+          ? this.#runtimeForHost(binding?.codexHostId ?? "local")
+          : this.#runtimeForTarget(resolved);
         const nativeProjectId = !thread.codexThreadId && appServer === this.appServer
           ? await nativeProjectForWorkspace(appServer, resolved.workspacePath).catch(() => undefined)
           : undefined;
@@ -333,6 +343,7 @@ export class AiChatService {
           nativeProjectId,
           nativeTitle: codexThreadId ? undefined : `${task.title}（${task.identifier}）`,
           releaseToCodex: appServer === this.appServer,
+          preserveThreadSettings: useNativeLocalThread,
           userInput: [{ type: "text", text: prompt }],
           userEvent: {
             content: message,
@@ -941,6 +952,7 @@ export class AiChatService {
     nativeProjectId,
     nativeTitle,
     releaseToCodex = false,
+    preserveThreadSettings = false,
     temporaryDirectory = null,
   }) {
     const settings = appServerThreadSettings(thread, resolved);
@@ -948,7 +960,7 @@ export class AiChatService {
     if (appServerThreadId) {
       const resumed = await appServer.resumeThread({
         threadId: appServerThreadId,
-        ...settings,
+        ...(preserveThreadSettings ? {} : settings),
       }).catch((error) => {
         if (
           error instanceof CodexAppServerError
@@ -1011,7 +1023,7 @@ export class AiChatService {
       const started = await appServer.startTurn({
         threadId: appServerThreadId,
         input: userInput,
-        effort: thread.reasoningEffort,
+        ...(preserveThreadSettings ? {} : { effort: thread.reasoningEffort }),
       });
       const turnId = started?.turn?.id;
       if (typeof turnId !== "string" || !turnId) {
