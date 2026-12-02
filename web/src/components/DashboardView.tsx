@@ -15,8 +15,10 @@ import type {
 } from "../taskConversations";
 import type { ActorIdentity, ProjectSummary, Task } from "../types";
 import { ActorAvatar } from "./ActorAvatar";
-import { PriorityIcon } from "./SemanticIcons";
+import { PriorityIcon, StatusIcon } from "./SemanticIcons";
 import { TaskConversationMenu } from "./TaskConversationMenu";
+
+export type DashboardQueue = "review" | "resume" | "blocked" | "overdue" | "claim";
 
 interface DashboardViewProps {
   projectId: string;
@@ -24,7 +26,11 @@ interface DashboardViewProps {
   isAllProjects: boolean;
   tasks: Task[];
   hierarchy: ReadonlyMap<string, BoardIssue>;
-  onOpenReviewQueue: () => void;
+  projectNames?: Record<string, string>;
+  queue?: DashboardQueue;
+  onQueueChange: (queue: DashboardQueue) => void;
+  recoverableTaskIds: ReadonlySet<string>;
+  canClaimTask: (task: Task) => boolean;
   presentations: Record<string, TaskCardPresentation>;
   currentUser: ActorIdentity;
   animateSummary: boolean;
@@ -398,7 +404,11 @@ export function DashboardView({
   isAllProjects,
   tasks,
   hierarchy,
-  onOpenReviewQueue,
+  projectNames,
+  queue,
+  onQueueChange,
+  recoverableTaskIds,
+  canClaimTask,
   presentations,
   currentUser,
   animateSummary,
@@ -618,17 +628,56 @@ export function DashboardView({
     (task) => presentations[task.id]?.processing.running,
   ), [presentations, tasks]);
 
-  const reviewCount = metrics.find((metric) => metric.tone === "review")?.value ?? 0;
   const blockedCount = metrics.find((metric) => metric.tone === "blocked")?.value ?? 0;
-  const attentionItems = useMemo(() => tasks
-    .filter((task) => ["in_review", "blocked"].includes(displayedIssueStatus(hierarchy, task)))
-    .sort((left, right) => {
-      const leftUnread = presentations[left.id]?.unread ? 1 : 0;
-      const rightUnread = presentations[right.id]?.unread ? 1 : 0;
-      return rightUnread - leftUnread
-        || right.activityUpdatedAt.localeCompare(left.activityUpdatedAt);
-    })
-    .slice(0, 5), [hierarchy, presentations, tasks]);
+  const priorityOrder = (left: Task, right: Task) => (
+    PRIORITIES.indexOf(left.priority) - PRIORITIES.indexOf(right.priority)
+    || right.activityUpdatedAt.localeCompare(left.activityUpdatedAt)
+  );
+  const attentionOrder = (left: Task, right: Task) => (
+    Number(Boolean(presentations[right.id]?.unread)) - Number(Boolean(presentations[left.id]?.unread))
+    || priorityOrder(left, right)
+  );
+  const queues: { id: DashboardQueue; label: string; action: string; empty: string; items: Task[] }[] = [
+    {
+      id: "review",
+      label: text("待确认", "To review"),
+      action: text("查看交付", "View delivery"),
+      empty: text("当前没有待确认的交付。", "No deliveries are waiting for review."),
+      items: activeTasks.filter((task) => displayedIssueStatus(hierarchy, task) === "in_review").sort(attentionOrder),
+    },
+    {
+      id: "resume",
+      label: text("可继续", "Can resume"),
+      action: text("查看执行", "View execution"),
+      empty: text("当前没有可继续的 Codex 会话。", "No Codex conversations can be resumed."),
+      items: activeTasks.filter((task) => recoverableTaskIds.has(task.id)).sort(priorityOrder),
+    },
+    {
+      id: "blocked",
+      label: text("阻塞", "Blocked"),
+      action: text("查看阻塞", "View blocker"),
+      empty: text("当前没有阻塞的议题。", "No issues are blocked."),
+      items: activeTasks.filter((task) => displayedIssueStatus(hierarchy, task) === "blocked").sort(attentionOrder),
+    },
+    {
+      id: "overdue",
+      label: text("已逾期", "Overdue"),
+      action: text("打开议题", "Open issue"),
+      empty: text("当前没有逾期的议题。", "No issues are overdue."),
+      items: [...overdueTasks].sort((left, right) => left.dueDate!.localeCompare(right.dueDate!) || priorityOrder(left, right)),
+    },
+    {
+      id: "claim",
+      label: text("待认领", "To claim"),
+      action: text("打开议题", "Open issue"),
+      empty: text("当前没有可认领的议题。", "No issues are available to claim."),
+      items: activeTasks.filter((task) => displayedIssueStatus(hierarchy, task) === "todo" && canClaimTask(task))
+        .sort(priorityOrder),
+    },
+  ];
+  const selectedQueue = queues.find((item) => item.id === queue)
+    ?? queues.find((item) => item.items.length > 0)
+    ?? queues[0];
 
   const summaryBody = isAllProjects
     ? text(
@@ -647,25 +696,82 @@ export function DashboardView({
               "Codex 正在整理当前项目的进展、风险和下一步重点…",
               "Codex is reviewing the project's progress, risks, and next steps…",
             ));
-  const hour = new Date().getHours();
-  const greeting = hour < 12
-    ? text("上午好", "Good morning")
-    : hour < 18
-      ? text("下午好", "Good afternoon")
-      : text("晚上好", "Good evening");
-  const summaryDate = new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(today);
-  const summary = text(
-    `${greeting}，${currentUser.name}，今天是${summaryDate}，${summaryBody}`,
-    `${greeting}, ${currentUser.name}. Today is ${summaryDate}. ${summaryBody}`,
-  );
   const summaryReady = isAllProjects || projectSummary !== null || summaryLoadFailed;
 
   return (
     <div className="dashboard-view">
       <div className="dashboard-content">
+        <div className="dashboard-work">
+          <section className="dashboard-panel dashboard-queue" aria-labelledby="dashboard-queue-title">
+            <header><h1 id="dashboard-queue-title">{text("待处理议题", "Issues to act on")}</h1></header>
+            <div className="dashboard-queue-options" role="group" aria-label={text("按处理类型查看", "Filter by next action")}>
+              {queues.map((item) => (
+                <button
+                  type="button"
+                  className="dashboard-queue-option"
+                  aria-pressed={item.id === selectedQueue.id}
+                  aria-controls="dashboard-queue-items"
+                  onClick={() => onQueueChange(item.id)}
+                  key={item.id}
+                >
+                  <span>{item.label}</span><b>{item.items.length}</b>
+                </button>
+              ))}
+            </div>
+            <div className="dashboard-queue-items" id="dashboard-queue-items" key={selectedQueue.id}>
+              {selectedQueue.items.length ? selectedQueue.items.map((task) => {
+                const status = displayedIssueStatus(hierarchy, task);
+                const projectName = projectNames?.[task.projectId];
+                return (
+                  <button className="dashboard-queue-row" type="button" onClick={() => {
+                    onQueueChange(selectedQueue.id);
+                    onOpenTask(task);
+                  }} key={task.id}>
+                    <span className="dashboard-queue-status" title={taskStatusLabel(language, status)}>
+                      <StatusIcon status={status} size={15} aria-hidden="true" />
+                      {presentations[task.id]?.unread && <i title={text("有未读更新", "Unread updates")} />}
+                    </span>
+                    <span className="dashboard-queue-task">
+                      <strong title={task.title}>{task.title}</strong>
+                      <small>{[projectName, task.externalKey ?? task.identifier, task.assignee.name].filter(Boolean).join(" · ")}</small>
+                    </span>
+                    {selectedQueue.id === "overdue" && task.dueDate &&
+                      <time dateTime={task.dueDate}>{shortDate(task.dueDate, locale)}</time>}
+                    <span className="dashboard-queue-action">{selectedQueue.action} <span aria-hidden="true">→</span></span>
+                  </button>
+                );
+              }) : <div className="dashboard-empty" role="status">{selectedQueue.empty}</div>}
+            </div>
+          </section>
+
+          <section className="dashboard-panel dashboard-running-panel">
+            <header><span>{text("正在执行", "Running now")}</span><b>{runningTasks.length}</b></header>
+            <div className="dashboard-task-list">
+              {runningTasks.length ? runningTasks.map((task) => (
+                <article className="dashboard-running-card" key={task.id}>
+                  <button type="button" className="dashboard-running-open" onClick={() => onOpenTask(task)}>
+                    <small>{[projectNames?.[task.projectId], task.externalKey ?? task.identifier].filter(Boolean).join(" · ")}</small>
+                    <strong>{task.title}</strong>
+                  </button>
+                  <div className="dashboard-running-footer">
+                    <span className="task-processing is-running">
+                      <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />
+                      <span className="task-processing-label">{text("正在处理…", "Processing…")}</span>
+                    </span>
+                    <TaskConversationMenu
+                      conversations={presentations[task.id].conversations}
+                      onOpenConversation={onOpenConversation}
+                    />
+                  </div>
+                </article>
+              )) : <div className="dashboard-empty">{text("当前没有运行中的 Codex 会话。", "No Codex conversations are running.")}</div>}
+            </div>
+          </section>
+        </div>
+
         <div className="dashboard-overview">
           <header className="dashboard-heading">
-            <h1>{text("顶层议题完成度", "Top-level issue completion")}</h1>
+            <h2>{text("顶层议题完成度", "Top-level issue completion")}</h2>
             <div className="dashboard-hero-value">
               <strong>{projectCompletion.total > 0 ? `${projectCompletion.percentage}%` : "—"}</strong>
               <span>{projectCompletion.total > 0
@@ -684,7 +790,7 @@ export function DashboardView({
 
           <DashboardSummary
             projectId={projectId}
-            summary={summary}
+            summary={summaryBody}
             summaryReady={summaryReady}
             animateSummary={animateSummary}
             onSummaryAnimationStart={onSummaryAnimationStart}
@@ -733,70 +839,6 @@ export function DashboardView({
                   <strong>{item.count}</strong>
                 </div>
               ))}
-            </div>
-          </section>
-
-          <section className="dashboard-panel dashboard-primary-panel dashboard-attention-panel">
-            <header>
-              <span>{text("需要关注", "Needs attention")}</span>
-              {reviewCount > 0 && <button className="dashboard-review-link" type="button" onClick={onOpenReviewQueue}>
-                {text(`待确认 ${reviewCount} 项`, `${reviewCount} to review`)}
-              </button>}
-            </header>
-            <div className="dashboard-task-list">
-              {attentionItems.length ? attentionItems.map((task) => (
-                <button
-                  type="button"
-                  className="dashboard-attention-row"
-                  onClick={() => onOpenTask(task)}
-                  key={task.id}
-                >
-                  <span className="dashboard-attention-mark" aria-hidden="true">
-                    {presentations[task.id]?.unread && <i />}
-                  </span>
-                  <strong>{task.title}</strong>
-                  <small>{taskStatusLabel(language, displayedIssueStatus(hierarchy, task))} · {task.externalKey ?? task.identifier}</small>
-                </button>
-              )) : (
-                <div className="dashboard-empty">{text("当前没有需要关注的议题", "No issues need attention")}</div>
-              )}
-            </div>
-          </section>
-
-          <section className="dashboard-panel dashboard-primary-panel dashboard-running-panel">
-            <header><span>{text("运行中对话", "Active conversations")}</span></header>
-            <div className="dashboard-task-list">
-              {runningTasks.length ? runningTasks.map((task) => (
-                <article
-                  className="dashboard-running-card"
-                  key={task.id}
-                  onClick={() => onOpenTask(task)}
-                >
-                  <button
-                    type="button"
-                    className="dashboard-running-open"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpenTask(task);
-                    }}
-                  >
-                    <small>ID: {task.externalKey ?? task.identifier}</small>
-                    <strong>{task.title}</strong>
-                  </button>
-                  <div className="dashboard-running-footer">
-                    <span className="task-processing is-running">
-                      <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />
-                      <span className="task-processing-label">{text("正在处理…", "Processing…")}</span>
-                    </span>
-                    <TaskConversationMenu
-                      conversations={presentations[task.id].conversations}
-                      onOpenConversation={onOpenConversation}
-                    />
-                  </div>
-                </article>
-              )) : (
-                <div className="dashboard-empty">{text("当前没有运行中的对话", "No active conversations")}</div>
-              )}
             </div>
           </section>
 

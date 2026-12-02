@@ -65,7 +65,7 @@ import {
   DEFAULT_BOARD_DISPLAY_SETTINGS,
   type BoardDisplaySettings,
 } from "./components/BoardCardDisplayMenu";
-import { DashboardView } from "./components/DashboardView";
+import { DashboardView, type DashboardQueue } from "./components/DashboardView";
 import { ProjectReadmeView } from "./components/ProjectReadmeView";
 import { IssueListView, type IssueListScope } from "./components/IssueListView";
 import { JiraConnectionDialog } from "./components/JiraConnectionDialog";
@@ -809,6 +809,7 @@ export function App() {
     }
   }, []);
   const [dashboardSummaryAnimatedProjectId, setDashboardSummaryAnimatedProjectId] = useState<string | null>(null);
+  const [dashboardQueues, setDashboardQueues] = useState<Partial<Record<string, DashboardQueue>>>({});
   const [ganttZoom, setGanttZoom] = useState<GanttZoom>("week");
   const [ganttHideCompleted, setGanttHideCompleted] = useState(false);
   const [ganttTodayRequest, setGanttTodayRequest] = useState(0);
@@ -881,6 +882,12 @@ export function App() {
   const taskScopeProjectId = detailSourceProjectIdRef.current === ALL_PROJECTS_ID
     ? ALL_PROJECTS_ID
     : selectedProjectId;
+  const detailSourceView = detailSourceProjectIdRef.current && detailSourceProjectIdRef.current !== selectedProjectId
+    ? readProjectBoardView(detailSourceProjectIdRef.current)
+    : boardView;
+  const detailBackLabel = detailSourceView === "dashboard"
+    ? text("返回仪表盘", "Back to dashboard")
+    : text("返回项目视图", "Back to project view");
   const taskScopeProjectIdRef = useRef(taskScopeProjectId);
   taskScopeProjectIdRef.current = taskScopeProjectId;
 
@@ -1653,7 +1660,7 @@ export function App() {
     setDetailTaskIdentifier(null);
     if (sourceProjectId !== selectedProjectId) {
       setSelectedProjectId(sourceProjectId);
-      setBoardView(sourceProjectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(sourceProjectId));
+      setBoardView(readProjectBoardView(sourceProjectId));
     }
     const url = buildIssueUrl(window.location.href, sourceProjectId, null);
     window.history.replaceState(window.history.state, "", url);
@@ -1708,7 +1715,7 @@ export function App() {
       if (!routeIssueIdentifier) detailSourceProjectIdRef.current = null;
       setDetailTaskIdentifier(routeIssueIdentifier);
       if (routeProjectId === selectedProjectId) return;
-      setBoardView(routeProjectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(routeProjectId));
+      setBoardView(readProjectBoardView(routeProjectId));
       setSelectedProjectId(routeProjectId);
     }
 
@@ -1733,7 +1740,7 @@ export function App() {
 
   useEffect(() => {
     if (selectedProjectId) {
-      setBoardView(selectedProjectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(selectedProjectId));
+      setBoardView(readProjectBoardView(selectedProjectId));
     }
   }, [selectedProjectId]);
 
@@ -3463,7 +3470,7 @@ export function App() {
     setProjectMenuOpen(false);
     detailSourceProjectIdRef.current = null;
     setDetailTaskIdentifier(null);
-    setBoardView(projectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(projectId));
+    setBoardView(readProjectBoardView(projectId));
     if (projectId !== ALL_PROJECTS_ID) rememberProjectOpen(projectId);
     setSelectedProjectId(projectId);
     setSearch("");
@@ -3691,8 +3698,8 @@ export function App() {
                 <button
                   className="detail-back-button"
                   type="button"
-                  aria-label={text("返回议题看板", "Back to issue board")}
-                  title={text("返回议题看板 (Esc)", "Back to issue board (Esc)")}
+                  aria-label={detailBackLabel}
+                  title={`${detailBackLabel} (Esc)`}
                   onClick={closeTaskDetail}
                 >
                   <LinearIcon name="chevronLeft" />
@@ -4220,12 +4227,11 @@ export function App() {
             isAllProjects={isAllProjects}
             tasks={tasks}
             hierarchy={boardHierarchy.issues}
-            onOpenReviewQueue={() => {
-              clearTaskSearch();
-              setRootIssueId(null);
-              setIssueListScope("review");
-              selectBoardView("list");
-            }}
+            projectNames={isAllProjects ? projectNames : undefined}
+            queue={dashboardQueues[selectedProjectId]}
+            onQueueChange={(queue) => setDashboardQueues((current) => ({ ...current, [selectedProjectId]: queue }))}
+            recoverableTaskIds={recoverableTaskIds}
+            canClaimTask={canClaimTask}
             presentations={taskPresentations}
             currentUser={currentUser}
             animateSummary={dashboardSummaryAnimatedProjectId !== selectedProjectId}
