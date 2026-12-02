@@ -3079,11 +3079,22 @@ export function App() {
     });
   }
 
-  function openCommentThread(threadId: string, binding?: CodexThreadBinding | null) {
-    const thread = aiThreads.find((candidate) => (
-      normalizeCodexThreadId(candidate.codexThreadId) === normalizeCodexThreadId(threadId)
-      && (candidate.origin.codexHostId ?? "local") === (binding?.codexHostId ?? "local")
-    ));
+  async function openCommentThread(threadId: string, binding?: CodexThreadBinding | null) {
+    const nativeThreadId = normalizeCodexThreadId(threadId);
+    const hostId = binding?.codexHostId ?? "local";
+    let thread: AiChatThread | undefined;
+    if (localAiChatAvailable) {
+      try {
+        const threads = await listAiChatThreads();
+        thread = threads.find((candidate) => (
+          normalizeCodexThreadId(candidate.codexThreadId) === nativeThreadId
+          && (candidate.origin.codexHostId ?? "local") === hostId
+        ));
+      } catch (error) {
+        setActionError(errorMessage(error));
+        return;
+      }
+    }
     if (thread) {
       aiOpenThreadRequestSequenceRef.current += 1;
       setAiOpenThreadRequest({
