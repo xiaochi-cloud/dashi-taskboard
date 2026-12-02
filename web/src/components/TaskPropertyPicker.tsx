@@ -1,6 +1,7 @@
 import { listenForOutsidePointerDown } from "../menuEvents";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { LinearIcon } from "./LinearIcon";
+import "./TaskPropertyPicker.css";
 
 export interface TaskPropertyOption<Value extends string> {
   value: Value;
@@ -28,6 +30,7 @@ interface TaskPropertyPickerProps<Value extends string> {
   triggerClassName: string;
   triggerContent?: ReactNode;
   ariaLabel: string;
+  description?: string;
   title?: string;
   onOpenChange: (open: boolean) => void;
   onChange: (value: Value) => void;
@@ -43,6 +46,7 @@ export function TaskPropertyPicker<Value extends string>({
   triggerClassName,
   triggerContent,
   ariaLabel,
+  description,
   title,
   onOpenChange,
   onChange,
@@ -50,6 +54,7 @@ export function TaskPropertyPicker<Value extends string>({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const descriptionId = useId();
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const [focusedIndex, setFocusedIndex] = useState(0);
   const selected = options.find((option) => option.value === value) ?? options[0];
@@ -157,13 +162,16 @@ export function TaskPropertyPicker<Value extends string>({
     <div
       ref={menuRef}
       className={`composer-popover task-property-popover${popoverClassName ? ` ${popoverClassName}` : ""}`}
-      role="listbox"
-      aria-label={ariaLabel}
       style={{ position: "fixed", left: position.left, top: position.top }}
       onKeyDown={handleMenuKeyDown}
       onBlur={closeFromFocusLeave}
     >
-      <div className="task-property-options">
+      <div
+        className="task-property-options"
+        role="listbox"
+        aria-label={ariaLabel}
+        aria-describedby={description ? descriptionId : undefined}
+      >
         {options.map((option, index) => (
           <button
             type="button"
@@ -183,6 +191,7 @@ export function TaskPropertyPicker<Value extends string>({
           </button>
         ))}
       </div>
+      {description && <p id={descriptionId} className="task-property-description">{description}</p>}
     </div>,
     portalTarget,
   ) : null;

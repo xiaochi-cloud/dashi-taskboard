@@ -58,6 +58,7 @@ import {
   CODEX_AGENT_ACTOR,
   actorKey,
   assigneeTargetForActor,
+  assigneeWorkflowHint,
 } from "../actors";
 import { ActorAvatar } from "./ActorAvatar";
 import { STATUS_DETAILS } from "./BoardColumn";
@@ -1821,6 +1822,8 @@ export function TaskDetail({
                 className="detail-property-picker"
                 triggerClassName="detail-property-trigger"
                 ariaLabel={text("负责人", "Assignee")}
+                description={assigneeWorkflowHint(language)}
+                popoverClassName="assignee-popover"
                 onOpenChange={(open) => setPropertyMenu(open ? "assignee" : null)}
                 onChange={(value) => {
                   const selected = assigneeOptions.find((actor) => actorKey(actor) === value);

@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { assigneeTargetForActor } from "../actors";
+import { CODEX_AGENT_ACTOR, actorKey, assigneeTargetForActor, assigneeWorkflowHint } from "../actors";
 import { taskPriorityLabel, taskStatusLabel, useTaskboardI18n } from "../i18n";
 import { labelPresentation } from "../labels";
 import type { TaskCardPresentation } from "../taskConversations";
@@ -51,6 +51,12 @@ export function IssueListView({
   const { language, locale, text } = useTaskboardI18n();
   const [collapsed, setCollapsed] = useState(() => new Set(COLLAPSED_BY_DEFAULT));
   const [priorityMenuTaskId, setPriorityMenuTaskId] = useState<string | null>(null);
+  const [assigneeMenuTaskId, setAssigneeMenuTaskId] = useState<string | null>(null);
+  const assigneeOptions = [currentUser, CODEX_AGENT_ACTOR].map((actor) => ({
+    value: actorKey(actor),
+    label: actor === currentUser ? text(`${actor.name}（我）`, `${actor.name} (me)`) : actor.name,
+    icon: <ActorAvatar actor={actor} className="task-property-assignee-avatar" />,
+  }));
 
   const scopedTasks: Record<IssueListScope, Task[]> = {
     all: tasks,
@@ -116,8 +122,11 @@ export function IssueListView({
                   {statusTasks.map((task) => {
                     const presentation = presentations[task.id];
                     const processing = presentation?.processing;
-                    const assigneeTarget = assigneeTargetForActor(task.assignee, currentUser) ?? "";
                     const displayIdentifier = task.externalKey ?? task.identifier;
+                    const currentAssigneeKey = actorKey(task.assignee);
+                    const rowAssigneeOptions = assigneeOptions.some((option) => option.value === currentAssigneeKey)
+                      ? assigneeOptions
+                      : [{ value: currentAssigneeKey, label: task.assignee.name, icon: <ActorAvatar actor={task.assignee} /> }, ...assigneeOptions];
                     return (
                       <li className={`issue-list-row${presentation?.unread ? " is-unread" : ""}`} key={task.id}>
                         <button className="issue-list-title-cell" type="button" onClick={() => onOpenTask(task)} title={task.title}>
@@ -183,20 +192,25 @@ export function IssueListView({
                             conversations={presentation?.conversations ?? []}
                             onOpenConversation={onOpenConversation}
                           />
-                          <label className="issue-list-assignee" title={task.assignee.name}>
-                            <ActorAvatar actor={task.assignee} />
-                            <span>{task.assignee.name}</span>
-                            <select
-                              aria-label={text(`${displayIdentifier} 负责人`, `${displayIdentifier} assignee`)}
-                              value={assigneeTarget}
-                              disabled={task.source === "jira"}
-                              onChange={(event) => void onUpdate(task, { assigneeTarget: event.target.value as "current-user" | "codex-agent" }).catch(() => {})}
-                            >
-                              {!assigneeTarget && <option value="" disabled>{task.assignee.name}</option>}
-                              <option value="current-user">{currentUser.name}</option>
-                              <option value="codex-agent">Codex Agent</option>
-                            </select>
-                          </label>
+                          <TaskPropertyPicker
+                            value={currentAssigneeKey}
+                            options={rowAssigneeOptions}
+                            open={assigneeMenuTaskId === task.id}
+                            disabled={task.source === "jira"}
+                            className="issue-list-property-picker"
+                            triggerClassName="issue-list-assignee"
+                            triggerContent={<><ActorAvatar actor={task.assignee} /><span>{task.assignee.name}</span></>}
+                            ariaLabel={text(`${displayIdentifier} 负责人`, `${displayIdentifier} assignee`)}
+                            title={task.assignee.name}
+                            description={assigneeWorkflowHint(language)}
+                            popoverClassName="assignee-popover"
+                            onOpenChange={(open) => setAssigneeMenuTaskId(open ? task.id : null)}
+                            onChange={(value) => {
+                              const actor = [currentUser, CODEX_AGENT_ACTOR].find((actor) => actorKey(actor) === value);
+                              const assigneeTarget = actor && assigneeTargetForActor(actor, currentUser);
+                              if (assigneeTarget) void onUpdate(task, { assigneeTarget }).catch(() => {});
+                            }}
+                          />
                         </span>
                         <time
                           dateTime={task.createdAt}

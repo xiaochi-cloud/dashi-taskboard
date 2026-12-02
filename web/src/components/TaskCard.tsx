@@ -13,7 +13,7 @@ import {
 } from "../types";
 import { labelPresentation } from "../labels";
 import { taskPriorityLabel, useTaskboardI18n } from "../i18n";
-import { CODEX_AGENT_ACTOR, actorKey, assigneeTargetForActor } from "../actors";
+import { CODEX_AGENT_ACTOR, actorKey, assigneeTargetForActor, assigneeWorkflowHint } from "../actors";
 import type {
   TaskCardPresentation,
   TaskConversationItem,
@@ -364,7 +364,7 @@ function AssigneeControl({
   onOpenChange: (open: boolean) => void;
   onChange: (target: AssigneeTarget) => void;
 }) {
-  const { text } = useTaskboardI18n();
+  const { language, text } = useTaskboardI18n();
   const displayIdentifier = task.externalKey ?? task.identifier;
   const currentUserKey = actorKey(currentUser);
   const assignee = actorKey(task.assignee) === currentUserKey ? currentUser : task.assignee;
@@ -389,6 +389,8 @@ function AssigneeControl({
       triggerClassName="task-assignee-trigger"
       triggerContent={<ParticipantAvatars participants={participants} />}
       ariaLabel={text(`${displayIdentifier} 负责人`, `${displayIdentifier} assignee`)}
+      description={assigneeWorkflowHint(language)}
+      popoverClassName="assignee-popover"
       title={text(`负责人：${assignee.name}`, `Assignee: ${assignee.name}`)}
       onOpenChange={onOpenChange}
       onChange={(value) => {

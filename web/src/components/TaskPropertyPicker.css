@@ -1,0 +1,33 @@
+.task-property-popover.assignee-popover {
+  width: min(304px, calc(100vw - 16px));
+  overflow-y: auto;
+}
+
+.task-property-description {
+  margin: 4px 0 0;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+button.issue-list-assignee {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+button.issue-list-assignee:hover:not(:disabled) {
+  background: var(--surface-active);
+}
+
+button.issue-list-assignee:disabled {
+  cursor: default;
+}
+
+button.issue-list-assignee:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
