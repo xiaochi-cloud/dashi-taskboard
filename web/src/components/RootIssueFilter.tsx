@@ -85,6 +85,7 @@ export function RootIssueFilter({ roots, selected, onChange }: {
             onSelect={(task) => {
               setPosition(null);
               onChange(task);
+              triggerRef.current?.focus();
             }}
             onEscape={() => {
               setPosition(null);

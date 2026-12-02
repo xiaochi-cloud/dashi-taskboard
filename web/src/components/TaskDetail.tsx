@@ -103,6 +103,7 @@ import { postEmbeddedHostMessage } from "../embeddedHost.mjs";
 import copyIdIcon from "../assets/figma-taskboard/copy-id.svg";
 import copyLinkIcon from "../assets/figma-taskboard/copy-link.svg";
 import { DescriptionDocument } from "./DescriptionDocument";
+import "./TaskDetailReview.css";
 
 type TaskDetailError = string | readonly [string, string];
 export type CodexRunDestination = "codex" | "popup";
@@ -120,8 +121,10 @@ interface TaskDetailProps {
   attachmentsRevision: number;
   onCreateLabel: (label: string) => Promise<void>;
   onDeleteLabel: (label: string) => Promise<void>;
-  onCreateChild: (parent: Task) => void;
+  onCreateChild?: (parent: Task) => void;
   onUpdate: (task: Task, changes: Partial<TaskDraft>) => Promise<Task>;
+  onConfirmComplete: (task: Task) => Promise<void>;
+  completionPending: boolean;
   onOpenTask: (task: TaskRelationSummary) => void;
   onAddRelation: (
     task: Task,
@@ -249,6 +252,12 @@ const RELATION_LABELS: Record<IssueRelationType, readonly [string, string]> = {
   blocked_by: ["阻塞于", "Blocked by"],
   related: ["相关议题", "Related issue"],
 };
+
+const DELIVERY_HEADING = /^(?:#{1,6}\s+)?(?:\*\*)?(?:验收(?:结果|记录|报告|证据|说明)|交付(?:结果|记录|报告|证据|摘要|说明)|验证结果|acceptance (?:results?|evidence|report)|delivery (?:summary|evidence|report)|verification results?)(?:\*\*)?\s*(?:[：:]|$)/im;
+
+function isDeliveryStatus(status: unknown) {
+  return status === "in_review" || status === "done";
+}
 
 function activityValue(
   field: string,
@@ -419,6 +428,8 @@ export function TaskDetail({
   onDeleteLabel,
   onCreateChild,
   onUpdate,
+  onConfirmComplete,
+  completionPending,
   onOpenTask,
   onAddRelation,
   onRemoveRelation,
@@ -465,6 +476,8 @@ export function TaskDetail({
   );
   const [changeStatusToTodo, setChangeStatusToTodo] = useState(true);
   const [commentDestination, setCommentDestination] = useState<CodexRunDestination | "save">("popup");
+  const savesCommentOnly = commentDestination === "save" || Boolean(currentTask.archivedAt);
+  const movesCommentToTodo = changeStatusToTodo && !savesCommentOnly;
   const canDispatchComment = Boolean(onDispatchComment)
     && (changeStatusToTodo || !["backlog", "done", "canceled"].includes(currentTask.status));
   const [submitting, setSubmitting] = useState(false);
@@ -477,10 +490,14 @@ export function TaskDetail({
   const [pendingDelete, setPendingDelete] = useState<Comment | null>(null);
   const [deleting, setDeleting] = useState(false);
   const titleRef = useRef<HTMLTextAreaElement>(null);
+  const cancelTitleSaveRef = useRef(false);
   const descriptionComposerRef = useRef<InlineMediaComposerHandle>(null);
   const descriptionScrollPositionRef = useRef<{ element: HTMLElement; top: number } | null>(null);
   const descriptionCaretRef = useRef<{ text: string; offset: number; occurrence: number } | null>(null);
   const composerRef = useRef<InlineMediaComposerHandle>(null);
+  const deliveryHeadingRef = useRef<HTMLHeadingElement>(null);
+  const activityHeadingRef = useRef<HTMLHeadingElement>(null);
+  const commentFormRef = useRef<HTMLFormElement>(null);
   const editingComposerRef = useRef<InlineMediaComposerHandle>(null);
   const editingCommentScrollPositionRef = useRef<{ element: HTMLElement; top: number } | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
@@ -793,12 +810,19 @@ export function TaskDetail({
       event.currentTarget.blur();
     }
     if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelTitleSaveRef.current = true;
       setTitle(currentTask.title);
       event.currentTarget.blur();
     }
   }
 
   async function saveTitle() {
+    if (cancelTitleSaveRef.current) {
+      cancelTitleSaveRef.current = false;
+      return;
+    }
     const normalized = title.trim();
     if (!normalized) {
       setTitle(currentTask.title);
@@ -918,7 +942,7 @@ export function TaskDetail({
       setChangeStatusToTodo(true);
       if (commentAttachmentInputRef.current) commentAttachmentInputRef.current.value = "";
       let relationAnchor = await getTask(currentTask.id);
-      if (changeStatusToTodo && relationAnchor.status !== "todo") {
+      if (movesCommentToTodo && relationAnchor.status !== "todo") {
         const saved = await onUpdate(relationAnchor, { status: "todo" });
         setCurrentTask(saved);
         relationAnchor = saved;
@@ -1081,6 +1105,24 @@ export function TaskDetail({
   ].sort((left, right) => (
     left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)
   ));
+  const displayStatus = boardIssue?.status ?? currentTask.status;
+  const reviewPending = displayStatus === "in_review" && !currentTask.archivedAt;
+  const showDelivery = reviewPending || task.status === "done";
+  const lastReopenedAt = taskActivities.filter((activity) => activity.changes.some((change) => (
+    change.field === "status" && isDeliveryStatus(change.before) && !isDeliveryStatus(change.after)
+  ))).at(-1)?.createdAt;
+  const deliveryComment = showDelivery ? comments.filter((comment) => (
+    (!lastReopenedAt || comment.createdAt >= lastReopenedAt) && DELIVERY_HEADING.test(comment.body)
+  )).at(-1) : undefined;
+  const { threadBinding, legacyLocalThreadId } = currentTask;
+  const viewDeliveryChat = onOpenAiRun ?? (threadBinding
+    ? () => onOpenThread(threadBinding)
+    : legacyLocalThreadId ? () => onOpenLegacyLocalThread(legacyLocalThreadId) : onPreviewAiRun);
+  const commentSubmitLabel = canDispatchComment && !savesCommentOnly
+    ? text("发送并调度 AI", "Send and run AI")
+    : movesCommentToTodo && currentTask.status !== "todo"
+      ? text("评论并移至待认领", "Comment and move to Todo")
+      : text("保存评论", "Save comment");
 
   return (
     <section
@@ -1117,6 +1159,72 @@ export function TaskDetail({
                     () => onRemoveRelation(anchor, type, relatedTaskId),
                   )}
                 />
+                {showDelivery && (
+                  <section className="issue-delivery" aria-labelledby="issue-delivery-heading">
+                    <div className="issue-delivery-header">
+                      <h2 id="issue-delivery-heading" ref={deliveryHeadingRef} tabIndex={-1}>{text("交付与验收", "Delivery and review")}</h2>
+                      <span role="status">{taskStatusLabel(language, displayStatus)}</span>
+                    </div>
+                    {commentsLoading ? (
+                      <p role="status">{text("正在加载交付记录…", "Loading delivery records…")}</p>
+                    ) : deliveryComment ? (
+                      <details className="issue-delivery-record">
+                        <summary>
+                          <strong>{text("查看交付评论", "View delivery comment")}</strong>
+                          <span>
+                            {deliveryComment.authorName} · {exactTime(deliveryComment.createdAt, locale)}
+                            {deliveryComment.attachments.length > 0 && text(
+                              ` · ${deliveryComment.attachments.length} 个附件`, ` · ${deliveryComment.attachments.length} attachments`,
+                            )}
+                          </span>
+                        </summary>
+                        <DescriptionDocument
+                          value={appendUnreferencedAttachments(deliveryComment.body, deliveryComment.attachments)}
+                          referenceTasks={referenceTasks}
+                          onOpenTask={onOpenTask}
+                          attachments={deliveryComment.attachments}
+                          enableImagePreview
+                          onOpenAttachment={handleAttachmentDownload}
+                          onCopyAttachmentPath={onCopy}
+                        />
+                      </details>
+                    ) : (
+                      <p>{commentsError && comments.length === 0
+                        ? text("暂时无法读取交付评论。", "Delivery comments are temporarily unavailable.")
+                        : text("暂无单独标明的交付评论，可在活动中核对记录和附件。", "No comment is marked as a delivery record. Check activity for notes and attachments.")}</p>
+                    )}
+                    <div className="issue-delivery-actions">
+                      {reviewPending && (!boardIssue || boardIssue.completed === boardIssue.total) && (
+                        <button className="button primary" type="button" disabled={completionPending || savingProperty !== null} onClick={() => {
+                          void onConfirmComplete(currentTask).then(() => deliveryHeadingRef.current?.focus());
+                        }}>
+                          {completionPending ? text("确认中…", "Confirming…") : text("确认完成", "Confirm completion")}
+                        </button>
+                      )}
+                      {reviewPending && (
+                        <button className="button secondary" type="button" onClick={() => {
+                          commentFormRef.current?.scrollIntoView({ block: "center" });
+                          composerRef.current?.focus();
+                        }}>
+                          {text("继续反馈", "Give feedback")}
+                        </button>
+                      )}
+                      <button className="button secondary" type="button" onClick={() => activityHeadingRef.current?.focus()}>
+                        {text("查看活动", "View activity")}
+                      </button>
+                      {currentTask.relations.subIssues.length > 0 && (
+                        <button className="button secondary" type="button" onClick={() => document.getElementById("sub-issues-heading")?.focus()}>
+                          {text("查看子议题", "View sub-issues")}
+                        </button>
+                      )}
+                      {viewDeliveryChat && (
+                        <button className="button secondary" type="button" onClick={viewDeliveryChat}>
+                          {text("查看关联对话", "View linked chat")}
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
                 {editingDescription ? (
                   <div
                     className="issue-description-composer"
@@ -1298,7 +1406,7 @@ export function TaskDetail({
             <IssueSubIssues
               task={currentTask}
               tasks={tasks}
-              onCreateChild={() => onCreateChild(currentTask)}
+              onCreateChild={onCreateChild ? () => onCreateChild(currentTask) : undefined}
               onOpenTask={onOpenTask}
               onAddRelation={(anchor, type, relatedTaskId) => applyRelationMutation(
                 () => onAddRelation(anchor, type, relatedTaskId),
@@ -1310,7 +1418,7 @@ export function TaskDetail({
 
             <section className="activity-section" aria-labelledby="activity-heading">
               <header className="activity-heading">
-                <h2 id="activity-heading">{text("活动", "Activity")}</h2>
+                <h2 id="activity-heading" ref={activityHeadingRef} tabIndex={-1}>{text("活动", "Activity")}</h2>
                 <span>{activityTimeline.length}</span>
               </header>
 
@@ -1604,7 +1712,7 @@ export function TaskDetail({
                 </div>
               )}
 
-              <form className="comment-composer" onSubmit={(event) => { event.preventDefault(); void submitComment(); }}>
+              <form className="comment-composer" ref={commentFormRef} onSubmit={(event) => { event.preventDefault(); void submitComment(); }}>
                 <div className="composer-author">
                   <ActorAvatar
                     className="comment-avatar"
@@ -1656,7 +1764,7 @@ export function TaskDetail({
                     />
                   </div>
                   <div>
-                    {canDispatchComment && (
+                    {(canDispatchComment || (onDispatchComment && savesCommentOnly)) && (
                       <label className="comment-status-action">
                         <span>{text("发送后", "After sending")}</span>
                         <select
@@ -1671,12 +1779,13 @@ export function TaskDetail({
                         </select>
                       </label>
                     )}
-                    {currentTask.status !== "todo" && <div className="comment-status-action">
-                      <span>{text("改变状态为-等待认领", "Change status to Todo")}</span>
+                    {!savesCommentOnly && currentTask.status !== "todo" && <div className="comment-status-action">
+                      <span id="comment-move-to-todo">{text("移至等待认领", "Move to Todo")}</span>
                       <button
                         type="button"
                         className={`board-setting-switch${changeStatusToTodo ? " is-on" : ""}`}
                         role="switch"
+                        aria-labelledby="comment-move-to-todo"
                         aria-checked={changeStatusToTodo}
                         disabled={submitting}
                         onClick={() => setChangeStatusToTodo((current) => !current)}
@@ -1693,7 +1802,7 @@ export function TaskDetail({
                         && commentInlineFiles.length === 0
                       ) || submitting}
                     >
-                      {submitting ? text("发布中…", "Posting…") : text("评论", "Comment")}
+                      {submitting ? text("发布中…", "Posting…") : commentSubmitLabel}
                     </button>
                   </div>
                 </footer>
