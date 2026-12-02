@@ -1335,6 +1335,28 @@
           workspacePath: targetRoot,
         });
       const prompt = instruction + "\n\n" + bindingContext;
+      if (payload.model) {
+        const result = await requestHost("start-task-conversation", {
+          taskId,
+          previousThreadId,
+          codexHostId,
+          projectless,
+          targetRoot,
+          codexProjectId: targetProjectId,
+          instruction: prompt,
+          title,
+          model: payload.model,
+        }, 60_000);
+        postToFrame({ type: "taskboard:thread-started", payload: { taskId } });
+        await openThread({
+          threadId: result.threadId,
+          codexProjectId: targetProjectId,
+          codexProjectKind,
+          codexHostId,
+          workspacePath: targetRoot,
+        });
+        return;
+      }
       closeTaskboard(false);
       closedTaskboard = true;
       const focusComposerNonce = crypto.randomUUID();

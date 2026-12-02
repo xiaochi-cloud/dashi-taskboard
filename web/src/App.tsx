@@ -84,6 +84,7 @@ import {
   RelationIcon,
 } from "./components/SemanticIcons";
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
+import { DispatchModelSettings, readDispatchModel } from "./components/DispatchModelSettings";
 import { TaskboardIcon } from "./components/TaskboardIcon";
 import { TaskContextMenu } from "./components/TaskContextMenu";
 import { TaskDetail, type CodexRunDestination } from "./components/TaskDetail";
@@ -3185,7 +3186,7 @@ export function App() {
   }
 
   async function dispatchLocalIssue(task: Task, destination: CodexRunDestination) {
-    const { thread } = await dispatchIssueToCodex(task.id);
+    const { thread } = await dispatchIssueToCodex(task.id, undefined, undefined, readDispatchModel() || undefined);
     setDispatchedAiThread(thread);
     if (destination === "popup") {
       openAiExecutionInPopup(thread);
@@ -3196,7 +3197,7 @@ export function App() {
   }
 
   function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
-    void dispatchIssueToCodex(task.id, comment.id).then(({ thread }) => {
+    void dispatchIssueToCodex(task.id, comment.id, undefined, readDispatchModel() || undefined).then(({ thread }) => {
       setDispatchedAiThread(thread);
       if (destination === "popup") openAiExecutionInPopup(thread);
       else openAiExecution(thread, task.threadBinding);
@@ -3368,6 +3369,7 @@ export function App() {
           identifier: task.identifier,
           title: task.title,
           instruction: embeddedInstruction,
+          model: readDispatchModel() || undefined,
           projectless,
           codexProjectId: codexProjectContext?.codexProjectId,
           codexProjectKind: codexProjectContext?.codexProjectKind ?? "local",
@@ -3765,6 +3767,7 @@ export function App() {
           <div ref={dragRegionRef} className="workspace-drag-region" aria-hidden="true" />
 
           <div className="header-actions">
+            {localAiChatAvailable && <DispatchModelSettings />}
             {detailTask?.status === "todo" && detailTask.source !== "jira" && (
               <button
                 className="issue-run-trigger no-drag"

@@ -2213,6 +2213,22 @@ async function restoreQuotaPolicies(cdp) {
   }
 }
 
+async function setTaskConversationTitle(call, threadId, title) {
+  const deadline = Date.now() + 10_000;
+  while (true) {
+    try {
+      await call("thread/name/set", { threadId, name: title });
+      return;
+    } catch (error) {
+      const message = String(error.message).toLowerCase();
+      if (!message.includes("rollout") || !message.includes("is empty") || Date.now() >= deadline) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+}
+
 async function startTaskConversationViaCdp(cdp, executionContextId, request) {
   const {
     codexHostId,
@@ -2243,11 +2259,13 @@ async function startTaskConversationViaCdp(cdp, executionContextId, request) {
         input: [{ type: "text", text: instruction }],
       });
       if (!turn?.turn?.id) throw new Error("Codex did not provide a task turn ID");
-      await call("thread/name/set", { threadId, name: title });
     } catch (error) {
       error.threadId = threadId;
       throw error;
     }
+    void setTaskConversationTitle(call, threadId, title).catch((error) => {
+      console.error(`Could not name Taskboard conversation ${threadId}: ${error.message}`);
+    });
     return { threadId };
   }
   const normalizeWorkspaceRoot = (value) => {
