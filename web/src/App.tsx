@@ -2287,6 +2287,7 @@ export function App() {
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
+      if (taskPlanTarget) return;
       const target = event.target as HTMLElement | null;
       const isTyping = target?.matches("input, textarea, select, [contenteditable='true']");
       if (
@@ -2327,7 +2328,7 @@ export function App() {
 
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [boardView, canCreateIssue, contextMenu, detailTaskId, detailTaskIdentifier, editor, openBoardTaskEditor, projectMenuOpen, selectedProjectId]);
+  }, [boardView, canCreateIssue, contextMenu, detailTaskId, detailTaskIdentifier, editor, openBoardTaskEditor, projectMenuOpen, selectedProjectId, taskPlanTarget]);
 
   const taskComparator = useMemo(() => {
     if (taskSort === "name") {

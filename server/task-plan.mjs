@@ -80,8 +80,8 @@ export function taskPlanDescriptions(plan, notes, language, projectDocsVersion) 
       heading("交付物", "Deliverable", item.output),
       heading("验收标准", "Acceptance criteria", item.acceptance),
       zh
-        ? "从父议题正文或计划评论读取原始上下文，按「阻塞于」关系读取前置议题及交付评论。"
-        : "Read the original context from the parent issue or its plan comment, and delivery comments from blocking issues.",
+        ? "从父议题正文或计划评论读取原始上下文，按「阻塞于」关系读取前置议题及交付评论。交付时用「验收结果」开头写一条任务评论，附上产物位置和实际验证结果，再提交待确认。"
+        : "Read context from the parent issue or its plan comment, and delivery comments from blocking issues. Before requesting review, post an Acceptance results comment with the deliverable location and verification.",
     ].join("\n\n"),
   };
 }
