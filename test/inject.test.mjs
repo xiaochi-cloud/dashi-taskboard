@@ -158,7 +158,7 @@ test("the embedded header clears the macOS window controls when the Codex sideba
   assert.match(source, /MACOS_TITLEBAR_SAFE_LEFT - surfaceLeft/);
   assert.match(source, /titlebarLeftInset: titlebarLeftInset\(\)/);
   assert.match(webApp, /--codex-titlebar-left-inset/);
-  assert.match(webStyles, /padding-left: calc\(16px \+ var\(--codex-titlebar-left-inset, 0px\)\)/);
+  assert.match(webStyles, /padding-left: calc\(var\(--workspace-gutter\) \+ var\(--codex-titlebar-left-inset, 0px\)\)/);
 });
 
 test("the embedded header exposes Codex's native sidebar expansion when collapsed", () => {
