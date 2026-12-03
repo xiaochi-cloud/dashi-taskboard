@@ -105,6 +105,7 @@ import copyIdIcon from "../assets/figma-taskboard/copy-id.svg";
 import copyLinkIcon from "../assets/figma-taskboard/copy-link.svg";
 import processingAnimation from "../assets/figma-taskboard/loading-16.svg";
 import { DescriptionDocument } from "./DescriptionDocument";
+import { HtmlAttachmentPreview, isHtmlAttachment } from "./HtmlAttachmentPreview";
 import "./TaskDetailReview.css";
 
 type TaskDetailError = string | readonly [string, string];
@@ -260,7 +261,7 @@ const RELATION_LABELS: Record<IssueRelationType, readonly [string, string]> = {
   related: ["相关议题", "Related issue"],
 };
 
-const DELIVERY_HEADING = /^(?:#{1,6}\s+)?(?:\*\*)?(?:验收(?:结果|记录|报告|证据|说明)|交付(?:结果|记录|报告|证据|摘要|说明)|验证结果|acceptance (?:results?|evidence|report)|delivery (?:summary|evidence|report)|verification results?)(?:\*\*)?\s*(?:[：:]|$)/im;
+const DELIVERY_HEADING = /^(?:#{1,6}\s+)?(?:\*\*)?(?:验收(?:结果|记录|报告|证据|说明)|交付(?:结论|结果|记录|报告|证据|摘要|说明)|验证结果|acceptance (?:results?|evidence|report)|delivery (?:outcome|summary|evidence|report)|verification results?)(?:\*\*)?\s*(?:[：:]|$)/im;
 
 function isDeliveryStatus(status: unknown) {
   return status === "in_review" || status === "done";
@@ -475,6 +476,7 @@ export function TaskDetail({
     [description, descriptionAttachments],
   );
   const [attachmentsError, setAttachmentsError] = useState<TaskDetailError | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const [comments, setComments] = useState<Comment[]>([]);
   const [taskActivities, setTaskActivities] = useState<TaskChangeActivity[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(true);
@@ -1093,13 +1095,17 @@ export function TaskDetail({
     }
   }
 
-  const handleAttachmentDownload = useCallback((
+  const handleOpenAttachment = useCallback((
     event: MouseEvent<HTMLAnchorElement>,
     attachment: Attachment,
   ) => {
     event.preventDefault();
     event.stopPropagation();
     setAttachmentsError(null);
+    if (isHtmlAttachment(attachment)) {
+      setPreviewAttachment(attachment);
+      return;
+    }
     void downloadAttachmentFile(attachment).catch((error) => {
       setAttachmentsError(messageFor(error));
     });
@@ -1142,9 +1148,7 @@ export function TaskDetail({
   const lastReopenedAt = taskActivities.filter((activity) => activity.changes.some((change) => (
     change.field === "status" && isDeliveryStatus(change.before) && !isDeliveryStatus(change.after)
   ))).at(-1)?.createdAt;
-  const deliveryComments = showDelivery
-    ? comments.filter((comment) => !lastReopenedAt || comment.createdAt >= lastReopenedAt)
-    : [];
+  const deliveryComments = comments.filter((comment) => !lastReopenedAt || comment.createdAt >= lastReopenedAt);
   const reviewSubmission = showDelivery ? taskActivities.filter((activity) => (
     activity.actorType === "agent" && (!lastReopenedAt || activity.createdAt >= lastReopenedAt)
     && activity.changes.some((change) => change.field === "status" && change.after === "in_review")
@@ -1281,74 +1285,74 @@ export function TaskDetail({
                     </div>
                   </section>
                 )}
-                {showDelivery && (
+                {(showDelivery || deliveryComment) && (
                   <section className="issue-delivery" aria-labelledby="issue-delivery-heading">
                     <div className="issue-delivery-header">
                       <h2 id="issue-delivery-heading" ref={deliveryHeadingRef} tabIndex={-1}>{text("交付与验收", "Delivery and review")}</h2>
-                      <span role="status">{reviewPending ? text("待你验收", "Ready for review") : text("已解决", "Resolved")}</span>
+                      {showDelivery && <span role="status">{reviewPending ? text("待你验收", "Ready for review") : text("已解决", "Resolved")}</span>}
                     </div>
                     {commentsLoading ? (
                       <p role="status">{text("正在加载交付记录…", "Loading delivery records…")}</p>
                     ) : deliveryComment ? (
-                      <details className="issue-delivery-record">
-                        <summary>
-                          <strong>{text("查看交付评论", "View delivery comment")}</strong>
-                          <span>
-                            {deliveryComment.authorName} · {exactTime(deliveryComment.createdAt, locale)}
-                            {deliveryComment.attachments.length > 0 && text(
-                              ` · ${deliveryComment.attachments.length} 个附件`, ` · ${deliveryComment.attachments.length} attachments`,
-                            )}
-                          </span>
-                        </summary>
+                      <div className="issue-delivery-record">
                         <DescriptionDocument
                           value={appendUnreferencedAttachments(deliveryComment.body, deliveryComment.attachments)}
                           referenceTasks={referenceTasks}
                           onOpenTask={onOpenTask}
                           attachments={deliveryComment.attachments}
                           enableImagePreview
-                          onOpenAttachment={handleAttachmentDownload}
+                          onOpenAttachment={handleOpenAttachment}
                           onCopyAttachmentPath={onCopy}
                         />
-                      </details>
+                        <button className="issue-delivery-source" type="button" onClick={() => {
+                          document.getElementById(`comment-${deliveryComment.id}`)?.focus();
+                        }}>
+                          {text("查看原评论", "View original comment")} · {deliveryComment.authorName} · {exactTime(deliveryComment.createdAt, locale)}
+                        </button>
+                      </div>
                     ) : (
                       <p>{commentsError && comments.length === 0
                         ? text("暂时无法读取交付评论。", "Delivery comments are temporarily unavailable.")
                         : text("暂无单独标明的交付评论，可在活动中核对记录和附件。", "No comment is marked as a delivery record. Check activity for notes and attachments.")}</p>
                     )}
-                    <p>{reviewPending
-                      ? text("核对交付物和实际验证结果后，再确认解决。仍需修改时，请写清差异和预期。", "Review the deliverable and verification, then confirm resolution. For rework, describe the gap and expected result.")
-                      : text("后续进展可以继续评论。新发现需要处理时，可以重新排队。", "Add any follow-up as a comment. Move the issue back to Todo if more work is needed.")}</p>
-                    {reviewPending && blockers}
-                    {reviewPending && childrenPending && <p>{text("子议题全部解决后即可确认。", "Resolve all sub-issues before confirming.")}</p>}
-                    <div className="issue-delivery-actions">
-                      {reviewPending && !childrenPending && unresolvedBlockers.length === 0 && (
-                        <button className="button primary" type="button" disabled={completionPending || savingProperty !== null} onClick={() => {
-                          void onConfirmComplete(currentTask).then(() => deliveryHeadingRef.current?.focus());
-                        }}>
-                          {completionPending ? text("确认中…", "Confirming…") : text("确认解决", "Confirm resolution")}
-                        </button>
-                      )}
-                      {(reviewPending || canQueue) && (
-                        <button className="button secondary" type="button" onClick={() => focusComposer(
-                          reviewPending && canSendToAi ? "ai" : canQueue ? "queue" : "note",
-                        )}>
-                          {reviewPending ? text("请求修改", "Request changes") : text("重新排队", "Requeue")}
-                        </button>
-                      )}
-                      <button className="button secondary" type="button" onClick={() => activityHeadingRef.current?.focus()}>
-                        {text("查看活动", "View activity")}
-                      </button>
-                      {currentTask.relations.subIssues.length > 0 && (
-                        <button className="button secondary" type="button" onClick={() => document.getElementById("sub-issues-heading")?.focus()}>
-                          {text("查看子议题", "View sub-issues")}
-                        </button>
-                      )}
-                      {viewDeliveryChat && (
-                        <button className="button secondary" type="button" onClick={viewDeliveryChat}>
-                          {text("查看关联对话", "View linked chat")}
-                        </button>
-                      )}
-                    </div>
+                    {showDelivery && (
+                      <>
+                        <p>{reviewPending
+                          ? text("核对交付物和实际验证结果后，再确认解决。仍需修改时，请写清差异和预期。", "Review the deliverable and verification, then confirm resolution. For rework, describe the gap and expected result.")
+                          : text("后续进展可以继续评论。新发现需要处理时，可以重新排队。", "Add any follow-up as a comment. Move the issue back to Todo if more work is needed.")}</p>
+                        {reviewPending && blockers}
+                        {reviewPending && childrenPending && <p>{text("子议题全部解决后即可确认。", "Resolve all sub-issues before confirming.")}</p>}
+                        <div className="issue-delivery-actions">
+                          {reviewPending && !childrenPending && unresolvedBlockers.length === 0 && (
+                            <button className="button primary" type="button" disabled={completionPending || savingProperty !== null} onClick={() => {
+                              void onConfirmComplete(currentTask).then(() => deliveryHeadingRef.current?.focus());
+                            }}>
+                              {completionPending ? text("确认中…", "Confirming…") : text("确认解决", "Confirm resolution")}
+                            </button>
+                          )}
+                          {(reviewPending || canQueue) && (
+                            <button className="button secondary" type="button" onClick={() => focusComposer(
+                              reviewPending && canSendToAi ? "ai" : canQueue ? "queue" : "note",
+                            )}>
+                              {reviewPending ? text("请求修改", "Request changes") : text("重新排队", "Requeue")}
+                            </button>
+                          )}
+                          <button className="button secondary" type="button" onClick={() => activityHeadingRef.current?.focus()}>
+                            {text("查看活动", "View activity")}
+                          </button>
+                          {currentTask.relations.subIssues.length > 0 && (
+                            <button className="button secondary" type="button" onClick={() => document.getElementById("sub-issues-heading")?.focus()}>
+                              {text("查看子议题", "View sub-issues")}
+                            </button>
+                          )}
+                          {viewDeliveryChat && (
+                            <button className="button secondary" type="button" onClick={viewDeliveryChat}>
+                              {text("查看关联对话", "View linked chat")}
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </section>
                 )}
                 {editingDescription ? (
@@ -1490,7 +1494,7 @@ export function TaskDetail({
                           onOpenTask={onOpenTask}
                           attachments={descriptionAttachments}
                           enableImagePreview
-                          onOpenAttachment={handleAttachmentDownload}
+                          onOpenAttachment={handleOpenAttachment}
                           onCopyAttachmentPath={onCopy}
                         />
                       : text("添加描述…", "Add description…")}
@@ -1648,6 +1652,7 @@ export function TaskDetail({
                     className={`comment-entry is-${comment.authorType}`}
                     key={comment.id}
                     id={`comment-${comment.id}`}
+                    tabIndex={-1}
                   >
                     <div className="comment-card">
                       <header className="comment-header">
@@ -1793,7 +1798,7 @@ export function TaskDetail({
                               onOpenTask={onOpenTask}
                               attachments={comment.attachments}
                               enableImagePreview
-                              onOpenAttachment={handleAttachmentDownload}
+                              onOpenAttachment={handleOpenAttachment}
                               onCopyAttachmentPath={onCopy}
                             />
                           </div>
@@ -2203,6 +2208,10 @@ export function TaskDetail({
           </aside>
         </div>
       </div>
+
+      {previewAttachment && (
+        <HtmlAttachmentPreview key={previewAttachment.id} attachment={previewAttachment} onClose={() => setPreviewAttachment(null)} />
+      )}
 
       {pendingDelete && (
         <div className="delete-backdrop" role="presentation" onMouseDown={(event) => {

@@ -45,22 +45,76 @@
   border-radius: 6px;
   background: var(--surface);
   overflow-wrap: anywhere;
+  padding: 12px;
 }
 
-.issue-delivery-record summary {
-  padding: 8px 10px;
-  font-size: 13px;
+.issue-delivery-source {
+  margin-top: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
   cursor: pointer;
 }
 
-.issue-delivery-record summary > span {
-  margin-inline-start: 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
+.issue-delivery-source:hover {
+  text-decoration: underline;
 }
 
-.issue-delivery-record[open] > :not(summary) {
-  margin: 0 10px 10px;
+.artifact-preview {
+  box-sizing: border-box;
+  width: min(1080px, calc(100% - 32px));
+  height: calc(100% - 32px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+.artifact-preview[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.artifact-preview::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.artifact-preview > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.artifact-preview h2 {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.artifact-preview .button {
+  flex-shrink: 0;
+}
+
+.artifact-preview > iframe {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: white;
+}
+
+.artifact-preview > p {
+  margin: 16px;
 }
 
 .issue-delivery-actions .button {
