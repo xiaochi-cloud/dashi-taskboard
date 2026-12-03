@@ -9,13 +9,17 @@ A local-first issue board that runs in a browser and can be embedded in Codex th
 ## Requirements
 
 - Node.js 22.5 or newer
-- macOS App and DMG builds: Xcode Command Line Tools and Rust 1.88 or newer with the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets. `npm install` installs the Tauri CLI used by this project.
+- macOS App and DMG builds: Xcode Command Line Tools and Rust 1.88 or newer with the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets. `npm ci` installs the Tauri CLI used by this project.
 - Windows NSIS builds: the Microsoft Store Codex App, Rust 1.88 or newer, and Visual Studio Build Tools with the C++ workload and Windows SDK.
 
 ## Run locally
 
+Clone this fork's `master` branch to build the latest version from source.
+
 ```bash
-npm install
+git clone --branch master https://github.com/xiaochi-cloud/dashi-taskboard.git
+cd dashi-taskboard
+npm ci
 npm run build
 npm start
 ```
@@ -109,32 +113,31 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 npm run app:build
 ```
 
-Open `src-tauri/target/universal-apple-darwin/release/bundle/macos/Codex Taskboard.app` from Finder. The DMG is in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. If you only want the stable App, download the current DMG from [GitHub Releases](https://github.com/chuspeeism/dashi-taskboard/releases/latest).
+Open `src-tauri/target/universal-apple-darwin/release/bundle/macos/Codex Taskboard.app` from Finder. The locally built DMG is in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`.
 
 The App contains its own Node runtime, Taskboard service, built web UI, Skill, CLI wrapper, and injection script. It starts the service, reuses an open Codex with a reachable CDP renderer, opens Taskboard in the native browser panel of an ordinary Codex without CDP, or launches the official Codex app when no Codex is open. It waits for the renderer, injects the sidebar entry when CDP is available, and opens the panel without showing a terminal window. The App can be copied away from this checkout; the target Mac only needs the official Codex app and does not need this repository, a system Node installation, or a separate Codex CLI installation. Taskboard data is stored in `~/Library/Application Support/Codex Taskboard`, and launcher output is written to `~/Library/Logs/Codex Taskboard/codex-taskboard-launcher.log`.
 
 ### Linux App: Ubuntu 24.04 x64 packages
 
-The first Linux desktop release supports Ubuntu 24.04 LTS on x64 only. Install the official ChatGPT desktop `.deb` first and confirm that `chatgpt` opens it. Then download either the Codex Taskboard `.deb` or `.AppImage` from [GitHub Releases](https://github.com/chuspeeism/dashi-taskboard/releases/latest). Replace `<file>` below with the downloaded filename.
-
-Install the `.deb` package:
+On Ubuntu 24.04 LTS x64, install the official ChatGPT desktop `.deb` and confirm that `chatgpt` opens it. Install the Linux build dependencies listed in [the CI workflow](.github/workflows/check.yml), then build both packages from the repository root.
 
 ```bash
-sudo apt install ./<file>.deb
+npm ci
+npm run app:build:linux:x64
+```
+
+Install the locally built `.deb` package:
+
+```bash
+sudo apt install ./src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
 ```
 
 Or run the AppImage:
 
 ```bash
-chmod +x ./<file>.AppImage
-./<file>.AppImage
-```
-
-To build both packages on Ubuntu 24.04 x64, run:
-
-```bash
-npm ci
-npm run app:build:linux:x64
+cd src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage
+chmod +x ./*.AppImage
+./*.AppImage
 ```
 
 This first release does not support ARM64, Fedora, RPM packages, or other Linux distributions.
