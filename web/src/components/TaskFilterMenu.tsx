@@ -586,7 +586,7 @@ export function TaskFilterMenu({ tasks, search, labels, filters, onChange, sort,
       <button
         ref={triggerRef}
         type="button"
-        className={`task-filter-trigger${activeCount ? " is-active" : ""}${open ? " is-open" : ""}`}
+        className={`task-filter-trigger issue-filter-toggle${activeCount ? " is-active" : ""}${open ? " is-open" : ""}`}
         aria-label={activeCount
           ? text(`筛选议题，已启用 ${activeCount} 个条件`, `Filter issues, ${activeCount} active`)
           : text("筛选议题", "Filter issues")}
@@ -598,7 +598,8 @@ export function TaskFilterMenu({ tasks, search, labels, filters, onChange, sort,
         onClick={() => open ? closeMenu() : openMenu()}
       >
         <TaskboardIcon name="filter" className="filter-icon" />
-        {activeCount > 0 && <span className="task-filter-active-dot" aria-hidden="true" />}
+        <span className="filter-trigger-label">{text("筛选", "Filter")}</span>
+        {activeCount > 0 && <span className="filter-trigger-count" aria-hidden="true">{activeCount}</span>}
       </button>
       {menu}
     </>

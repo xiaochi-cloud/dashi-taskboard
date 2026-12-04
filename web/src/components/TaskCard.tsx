@@ -508,6 +508,7 @@ export function TaskCard({
     >
       <button
         className="task-card-open"
+        data-issue-entry={`${variant}-${task.id}`}
         type="button"
         aria-label={text(`打开 ${displayIdentifier}: ${task.title}`, `Open ${displayIdentifier}: ${task.title}`)}
         onClick={() => onEdit(task)}
@@ -515,12 +516,13 @@ export function TaskCard({
 
       <div className="card-topline">
         <span className="card-reference">
-          <span className="task-identifier">ID: {displayIdentifier}</span>
+          <span className="task-identifier">{displayIdentifier}</span>
         </span>
         {presentation.unread && <span className="task-unread-dot" aria-label={text("有未读更新", "Unread updates")} />}
         {boardStatus === "in_review" && !grouped && (
           <button
             className="task-card-complete"
+            data-issue-entry={`delivery-${variant}-${task.id}`}
             type="button"
             aria-label={text(`查看交付 ${displayIdentifier}`, `View delivery for ${displayIdentifier}`)}
             onClick={() => onEdit(task)}

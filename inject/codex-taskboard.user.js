@@ -490,9 +490,30 @@
       || null;
   }
 
+  function domSelectedProjectId() {
+    const rows = Array.from(document.querySelectorAll("[data-app-action-sidebar-project-row]"));
+    const selected = rows.find((row) => (
+      row.getAttribute("aria-current") === "page"
+      || row.getAttribute("data-app-action-sidebar-project-selected") === "true"
+    ));
+    return selected?.getAttribute("data-app-action-sidebar-project-id")?.trim() || "";
+  }
+
+  function selectNativeProjectRow(projectId) {
+    const row = projectRowById(projectId);
+    if (!row) return false;
+    if (row.getAttribute("data-app-action-sidebar-project-collapsed") === "true") {
+      row.click?.();
+    }
+    const target = row.querySelector("[data-app-action-sidebar-select-project]") || row;
+    target.click?.();
+    return true;
+  }
+
   function requestNativeFetch(path, body) {
     const bridge = window.electronBridge;
     if (!bridge || typeof bridge.sendMessageFromView !== "function") return Promise.resolve(undefined);
+    if (requestNativeFetch.nativeFetchUnavailable === true) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       const requestId = `taskboard-native-fetch-${crypto.randomUUID()}`;
       let settled = false;
@@ -523,26 +544,80 @@
       };
       const timeout = window.setTimeout(() => finish(undefined), 1_000);
       window.addEventListener("message", onMessage);
+      const onError = (error) => {
+        if (/HTTP fetch service/i.test(String(error?.message ?? error))) {
+          requestNativeFetch.nativeFetchUnavailable = true;
+        }
+        finish(undefined);
+      };
       try {
-        bridge.sendMessageFromView({
+        const pending = bridge.sendMessageFromView({
           type: "fetch",
           requestId,
           method: "POST",
           url: `vscode://codex/${path}`,
           body: JSON.stringify(body),
         });
-      } catch (_) {
-        finish(undefined);
+        pending?.then?.(undefined, onError);
+      } catch (error) {
+        onError(error);
       }
     });
   }
 
   async function selectedNativeProjectId() {
+    const domSelected = domSelectedProjectId();
+    if (domSelected) return domSelected;
     const selectedProject = (await requestNativeFetch(
       "get-global-state",
       { key: "selected-project" },
     ))?.value;
     return typeof selectedProject?.projectId === "string" ? selectedProject.projectId : "";
+  }
+
+  async function appServerProjectIdForRoot(root) {
+    const matches = [];
+    let cursor;
+    do {
+      const page = await new Promise((resolve, reject) => {
+        const id = `taskboard-project-${crypto.randomUUID()}`;
+        const timeoutMs = 5_000;
+        const finish = () => {
+          window.clearTimeout(timeout);
+          window.removeEventListener("message", onMessage, true);
+        };
+        const onMessage = (event) => {
+          const response = event.data;
+          if (response?.type !== "mcp-response" || response.hostId !== "local" || response.message?.id !== id) return;
+          event.stopImmediatePropagation();
+          finish();
+          if (response.message.error) reject(new Error(response.message.error.message));
+          else resolve(response.message.result);
+        };
+        const timeout = window.setTimeout(() => {
+          finish();
+          reject(new Error("Codex project lookup timed out"));
+        }, timeoutMs);
+        window.addEventListener("message", onMessage, true);
+        Promise.resolve().then(() => window.electronBridge.sendMessageFromView({
+          type: "mcp-request",
+          hostId: "local",
+          request: { id, method: "project/list", params: { cursor, limit: 100 } },
+          priority: "interactive",
+          source: "taskboard_thread_create",
+          timeoutMs,
+          expiresAtMs: Date.now() + timeoutMs,
+        })).catch((error) => {
+          finish();
+          reject(error);
+        });
+      });
+      matches.push(...(page.data ?? []).filter((project) => project.roots?.some(
+        (candidate) => normalizeNativeRootPath(candidate.path) === normalizeNativeRootPath(root),
+      )));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return matches.length === 1 ? matches[0].id : undefined;
   }
 
   async function readCodexProjectMetadata() {
@@ -1309,10 +1384,12 @@
         }
         const { projectId } = target;
         targetRoot = target.targetRoot;
-        bridge.sendMessageFromView({
-          type: "electron-add-new-workspace-root-option",
-          root: targetRoot,
-        });
+        if (!selectNativeProjectRow(projectId)) {
+          bridge.sendMessageFromView({
+            type: "electron-add-new-workspace-root-option",
+            root: targetRoot,
+          });
+        }
         lastNativeProjectId = await waitForNativeProject(targetRoot, projectId);
         targetProjectId = projectId;
       }
@@ -1336,13 +1413,17 @@
         });
       const prompt = instruction + "\n\n" + bindingContext;
       if (payload.model) {
+        // The desktop sidebar and the App Server store separate project IDs.
+        const appServerProjectId = !projectless && codexProjectKind === "local"
+          ? await appServerProjectIdForRoot(targetRoot)
+          : targetProjectId;
         const result = await requestHost("start-task-conversation", {
           taskId,
           previousThreadId,
           codexHostId,
           projectless,
           targetRoot,
-          codexProjectId: targetProjectId,
+          codexProjectId: appServerProjectId,
           instruction: prompt,
           title,
           model: payload.model,

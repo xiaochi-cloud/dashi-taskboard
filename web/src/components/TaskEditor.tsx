@@ -115,6 +115,7 @@ interface TaskEditorProps {
   developmentScan: DevelopmentScan;
   developmentScanLoading: boolean;
   canRunInPopup: boolean;
+  canRunAutomatically?: boolean;
   canDraftWithAi?: boolean;
   onCreateWithAi?: (parent: Task, status: TaskStatus, notes: string) => void;
   onCreateLabel: (label: string) => Promise<void>;
@@ -180,6 +181,7 @@ export function TaskEditor({
   developmentScan,
   developmentScanLoading,
   canRunInPopup,
+  canRunAutomatically,
   canDraftWithAi,
   onCreateWithAi,
   onCreateLabel,
@@ -222,6 +224,8 @@ export function TaskEditor({
   const [draftingMode, setDraftingMode] = useState(Boolean(canDraftWithAi && initialDraft?.draftingMode));
   const [drafting, setDrafting] = useState(false);
   const [savedIssue, setSavedIssue] = useState<Task | null>(null);
+  const showRunAction = status === "todo" || status === "in_progress";
+  const runIsPrimary = showRunAction && canRunInPopup && canRunAutomatically && !createMore;
 
   const developmentOptions = useMemo(() => {
     const options = [...developmentScan.contexts];
@@ -471,7 +475,7 @@ export function TaskEditor({
     if (event.key !== "Enter") return;
     if (event.metaKey || event.ctrlKey) {
       event.preventDefault();
-      createSubmitIntentRef.current = "create";
+      createSubmitIntentRef.current = runIsPrimary ? "run" : "create";
       event.currentTarget.requestSubmit();
       return;
     }
@@ -907,29 +911,32 @@ export function TaskEditor({
                 </button>
               </div>
               <button
-                className="button secondary"
-                type="submit"
-                disabled={saving || draftingMode}
-                onClick={() => {
-                  createSubmitIntentRef.current = "run";
-                }}
-              >
-                {canRunInPopup
-                  ? text("创建并立即调度 AI", "Create and run with AI")
-                  : text("创建并在 Codex 中触发", "Create and run in Codex")}
-              </button>
-              <button
-                className="button primary"
+                className={`button ${runIsPrimary ? "secondary" : "primary"}`}
                 type="submit"
                 disabled={saving || draftingMode}
                 onClick={() => {
                   createSubmitIntentRef.current = "create";
                 }}
               >
-                {saving
+                {saving && !runIsPrimary
                   ? text("正在保存…", "Saving…")
-                  : parent ? text("创建子议题", "Create sub-issue") : text("创建议题", "Create issue")}
+                  : runIsPrimary ? text("仅创建", "Create only")
+                    : selectedParent ? text("创建子议题", "Create sub-issue") : text("创建议题", "Create issue")}
               </button>
+              {showRunAction && (
+                <button
+                  className={`button ${runIsPrimary ? "primary" : "secondary"}`}
+                  type="submit"
+                  disabled={saving || draftingMode}
+                  onClick={() => {
+                    createSubmitIntentRef.current = "run";
+                  }}
+                >
+                  {saving && runIsPrimary ? text("正在保存…", "Saving…")
+                    : canRunInPopup ? text("创建并交给 Codex", "Create and run with Codex")
+                      : text("创建并在 Codex 中触发", "Create and run in Codex")}
+                </button>
+              )}
             </div>
           </footer>
         </div>

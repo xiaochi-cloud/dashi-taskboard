@@ -14,6 +14,7 @@ import {
   useState,
   type CSSProperties,
   type Dispatch,
+  type KeyboardEvent as ReactKeyboardEvent,
   type SetStateAction,
 } from "react";
 import {
@@ -76,7 +77,7 @@ import {
   type PendingInlineAttachment,
   type PendingInlineImage,
 } from "./documentModel";
-import { LinearIcon } from "./components/LinearIcon";
+import { LinearIcon, type LinearIconName } from "./components/LinearIcon";
 import {
   DeleteIcon,
   MoreIcon,
@@ -160,7 +161,8 @@ type Theme = "light" | "dark";
 type BoardView = "readme" | "dashboard" | "issues" | "list" | "gantt";
 type DetailSourceScroll =
   | { projectId: string; view: "issues"; status: TaskStatus; scrollTop: number; scrollLeft: number }
-  | { projectId: string; view: "list"; scrollTop: number };
+  | { projectId: string; view: "list"; scrollTop: number }
+  | { projectId: string; view: "dashboard"; scrollTop: number; queueScrollTop: number };
 type GanttZoom = "day" | "week" | "month";
 type ActionError = string | readonly [string, string] | { message: string; task: Task };
 type ProjectLoadError = {
@@ -811,7 +813,6 @@ export function App() {
       console.error(error);
     }
   }, []);
-  const [dashboardSummaryAnimatedProjectId, setDashboardSummaryAnimatedProjectId] = useState<string | null>(null);
   const [dashboardQueues, setDashboardQueues] = useState<Partial<Record<string, DashboardQueue>>>({});
   const [ganttZoom, setGanttZoom] = useState<GanttZoom>("week");
   const [ganttHideCompleted, setGanttHideCompleted] = useState(false);
@@ -878,9 +879,12 @@ export function App() {
   const undoInFlightRef = useRef(false);
   const dragRegionRef = useRef<HTMLDivElement>(null);
   const [issueListScope, setIssueListScope] = useState<IssueListScope>("all");
+  const [collapsedIssueStatuses, setCollapsedIssueStatuses] = useState(() => new Set<TaskStatus>(["done", "canceled"]));
   const issueListRef = useRef<HTMLDivElement>(null);
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const boardColumnScrollRefs = useRef<Partial<Record<TaskStatus, HTMLDivElement | null>>>({});
+  const detailBackButtonRef = useRef<HTMLButtonElement>(null);
+  const detailReturnFocusRef = useRef<string | null>(null);
   const detailSourceProjectIdRef = useRef<string | null>(null);
   const pendingDetailSourceScrollRef = useRef<DetailSourceScroll | null>(null);
   const taskScopeProjectId = detailSourceProjectIdRef.current === ALL_PROJECTS_ID
@@ -922,10 +926,6 @@ export function App() {
   const setAnnouncement = useCallback((message: string) => {
     dismissUndoToast();
     showToast(message);
-  }, []);
-
-  const markDashboardSummaryAnimationStarted = useCallback((projectId: string) => {
-    setDashboardSummaryAnimatedProjectId(projectId);
   }, []);
 
   const rememberDeviceWorkspacePath = useCallback((projectId: string, workspacePath: string) => {
@@ -1602,21 +1602,34 @@ export function App() {
       && candidate.projectId === task.projectId);
     if (fullTask) markTaskRead(fullTask);
     const currentIssue = readIssueIdentifier(window.location.search);
-    if (!currentIssue) detailSourceProjectIdRef.current = selectedProjectId;
+    if (!currentIssue) {
+      detailSourceProjectIdRef.current = selectedProjectId;
+      const activeElement = document.activeElement;
+      detailReturnFocusRef.current = activeElement instanceof HTMLElement ? activeElement.dataset.issueEntry ?? null : null;
+    }
     if (selectedProjectId !== task.projectId) setSelectedProjectId(task.projectId);
-    if (boardView === "list" && issueListRef.current) {
+    if (boardView === "dashboard") {
+      const dashboard = document.querySelector<HTMLElement>("#workspace-view .dashboard-view");
+      pendingDetailSourceScrollRef.current = {
+        projectId: selectedProjectId,
+        view: "dashboard",
+        scrollTop: dashboard?.scrollTop ?? 0,
+        queueScrollTop: dashboard?.querySelector(".dashboard-queue-items")?.scrollTop ?? 0,
+      };
+    } else if (boardView === "list" && issueListRef.current) {
       pendingDetailSourceScrollRef.current = {
         projectId: selectedProjectId,
         view: "list",
         scrollTop: issueListRef.current.scrollTop,
       };
     } else if (boardView === "issues" && fullTask) {
-      const scrollContainer = boardColumnScrollRefs.current[fullTask.status];
+      const status = displayedIssueStatus(boardHierarchy.issues, fullTask);
+      const scrollContainer = boardColumnScrollRefs.current[status];
       if (scrollContainer) {
         pendingDetailSourceScrollRef.current = {
           projectId: selectedProjectId,
           view: "issues",
-          status: fullTask.status,
+          status,
           scrollTop: scrollContainer.scrollTop,
           scrollLeft: boardScrollRef.current?.scrollLeft ?? 0,
         };
@@ -1671,22 +1684,33 @@ export function App() {
   }
 
   useLayoutEffect(() => {
-    if (detailTaskIdentifier) return;
+    if (detailTaskIdentifier) {
+      if (detailReturnFocusRef.current) detailBackButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
     const pendingScroll = pendingDetailSourceScrollRef.current;
-    if (!pendingScroll) return;
-    if (pendingScroll.view !== boardView || pendingScroll.projectId !== selectedProjectId) {
-      pendingDetailSourceScrollRef.current = null;
-      return;
-    }
     pendingDetailSourceScrollRef.current = null;
-    if (pendingScroll.view === "list") {
-      if (issueListRef.current) issueListRef.current.scrollTop = pendingScroll.scrollTop;
-      return;
+    if (pendingScroll?.view === boardView && pendingScroll.projectId === selectedProjectId) {
+      if (pendingScroll.view === "issues") {
+        const columnScrollContainer = boardColumnScrollRefs.current[pendingScroll.status];
+        if (columnScrollContainer) columnScrollContainer.scrollTop = pendingScroll.scrollTop;
+        if (boardScrollRef.current) boardScrollRef.current.scrollLeft = pendingScroll.scrollLeft;
+      } else if (pendingScroll.view === "list") {
+        if (issueListRef.current) issueListRef.current.scrollTop = pendingScroll.scrollTop;
+      } else {
+        const dashboard = document.querySelector<HTMLElement>("#workspace-view .dashboard-view");
+        if (dashboard) dashboard.scrollTop = pendingScroll.scrollTop;
+        const queue = dashboard?.querySelector(".dashboard-queue-items");
+        if (queue) queue.scrollTop = pendingScroll.queueScrollTop;
+      }
     }
-    const columnScrollContainer = boardColumnScrollRefs.current[pendingScroll.status];
-    if (columnScrollContainer) columnScrollContainer.scrollTop = pendingScroll.scrollTop;
-    if (boardScrollRef.current) boardScrollRef.current.scrollLeft = pendingScroll.scrollLeft;
-  }, [boardView, detailTaskIdentifier, selectedProjectId]);
+    const returnFocus = detailReturnFocusRef.current;
+    detailReturnFocusRef.current = null;
+    if (returnFocus) {
+      const entry = document.querySelector<HTMLElement>(`#workspace-view [data-issue-entry="${CSS.escape(returnFocus)}"]`);
+      (entry ?? document.getElementById(`workspace-tab-${boardView}`))?.focus();
+    }
+  }, [boardView, detailTaskId, detailTaskIdentifier, selectedProjectId]);
 
   useEffect(() => {
     function syncRouteFromLocation() {
@@ -1747,14 +1771,6 @@ export function App() {
       setBoardView(readProjectBoardView(selectedProjectId));
     }
   }, [selectedProjectId]);
-
-  useEffect(() => {
-    if (!selectedProjectId) {
-      setDashboardSummaryAnimatedProjectId(null);
-    } else if (boardView !== "dashboard") {
-      setDashboardSummaryAnimatedProjectId(selectedProjectId);
-    }
-  }, [boardView, selectedProjectId]);
 
   useEffect(() => {
     writeTaskFilters(filters);
@@ -2288,9 +2304,9 @@ export function App() {
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
-      if (taskPlanTarget) return;
+      if (event.defaultPrevented || event.isComposing || taskPlanTarget) return;
       const target = event.target as HTMLElement | null;
-      const isTyping = target?.matches("input, textarea, select, [contenteditable='true']");
+      const isTyping = target?.matches("input, textarea, select") || target?.isContentEditable;
       if (
         event.key.toLowerCase() === "z"
         && (event.metaKey || event.ctrlKey)
@@ -2302,7 +2318,7 @@ export function App() {
         void performUndo();
         return;
       }
-      if (event.defaultPrevented || isTyping || contextMenu || projectMenuOpen || editor) return;
+      if (isTyping || contextMenu || projectMenuOpen || editor) return;
       if (
         event.key.toLowerCase() === "c"
         && !event.metaKey
@@ -2315,9 +2331,9 @@ export function App() {
       }
       if (
         event.key === "/"
-        && !detailTaskId
+        && !detailTaskIdentifier
         && selectedProjectId
-        && (boardView === "issues" || boardView === "list" || boardView === "gantt")
+        && !event.ctrlKey && !event.metaKey && !event.altKey
       ) {
         event.preventDefault();
         document.getElementById("task-search")?.focus();
@@ -2329,7 +2345,7 @@ export function App() {
 
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [boardView, canCreateIssue, contextMenu, detailTaskId, detailTaskIdentifier, editor, openBoardTaskEditor, projectMenuOpen, selectedProjectId, taskPlanTarget]);
+  }, [canCreateIssue, contextMenu, detailTaskIdentifier, editor, openBoardTaskEditor, projectMenuOpen, selectedProjectId, taskPlanTarget]);
 
   const taskComparator = useMemo(() => {
     if (taskSort === "name") {
@@ -2416,9 +2432,7 @@ export function App() {
 
   const aiThreadsByTask = useMemo(() => indexAiThreadsByTask(aiThreads), [aiThreads]);
   const detailAiThread = detailTask ? aiThreadsByTask.get(detailTask.id)?.[0] : undefined;
-  const detailCanRun = Boolean(detailTask
-    && ["todo", "in_progress", "blocked"].includes(detailTask.status)
-    && detailTask.relations.blockedBy.every((relation) => relation.status === "done"));
+  const detailCanRun = Boolean(detailTask && canStartIssue(detailTask));
   const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
     const storageKey = issueReadStorageKey(issueReadMode, task);
     const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
@@ -2489,7 +2503,6 @@ export function App() {
   );
   const mainColumnCount = Math.max(mainBoardItems.length, 1);
   const mainBoardMinWidth = (mainColumnCount * 300) + ((mainColumnCount - 1) * 24);
-  const mainBoardMaxWidth = (mainColumnCount * 400) + ((mainColumnCount - 1) * 24);
   const otherTasksColumnCount = mainColumnCount + 1;
   const otherTasksWidth = `clamp(300px, calc(${100 / otherTasksColumnCount}% - ${(36 + (mainColumnCount * 24)) / otherTasksColumnCount}px), 400px)`;
   const otherTaskTabs = boardDisplaySettings.sidebarStatuses;
@@ -2522,6 +2535,55 @@ export function App() {
     if (selectedProjectId) {
       taskboardStorage.setItem(`${PROJECT_VIEW_KEY_PREFIX}${selectedProjectId}`, view);
     }
+  }
+
+  const boardViews: { value: BoardView; label: string; icon: LinearIconName }[] = [
+    { value: "dashboard", label: text("仪表盘", "Dashboard"), icon: "dashboard" },
+    { value: "issues", label: text("议题看板", "Issue board"), icon: "board" },
+    { value: "list", label: text("列表视图", "List"), icon: "list" },
+    { value: "gantt", label: text("甘特图", "Gantt"), icon: "timeline" },
+  ];
+  if (!isAllProjects) boardViews.push({ value: "readme", label: text("项目文档", "Project Docs"), icon: "file" });
+
+  function handleViewNavigation(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const index = boardViews.findIndex(({ value }) => value === boardView);
+    let destination: number;
+    switch (event.key) {
+      case "ArrowLeft": destination = (index + boardViews.length - 1) % boardViews.length; break;
+      case "ArrowRight": destination = (index + 1) % boardViews.length; break;
+      case "Home": destination = 0; break;
+      case "End": destination = boardViews.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    const { value } = boardViews[destination];
+    selectBoardView(value);
+    document.getElementById(`workspace-tab-${value}`)?.focus();
+  }
+
+  const visibleSearch = showsIssueFilters ? search : "";
+
+  function handleIssueSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape" && visibleSearch) {
+      event.preventDefault();
+      setSearch("");
+    }
+    if (event.key === "ArrowDown") {
+      const entry = document.querySelector<HTMLElement>("#workspace-view [data-issue-entry]");
+      if (!entry) return;
+      event.preventDefault();
+      entry.focus();
+    }
+  }
+
+  function toggleIssueListStatus(status: TaskStatus) {
+    setCollapsedIssueStatuses((current) => {
+      const next = new Set(current);
+      if (next.has(status)) next.delete(status);
+      else next.add(status);
+      return next;
+    });
   }
 
   function updateProjectBoardDisplaySettings(value: BoardDisplaySettings) {
@@ -2697,6 +2759,7 @@ export function App() {
       ]));
     });
     if (createOptions?.runNow && failedWrites.length === 0) {
+      openTaskDetailRef.current(saved);
       await openTaskInThread(saved, canRunInPopup(saved.projectId) ? "popup" : "codex");
     }
     return failedWrites.length === 0 ? saved : null;
@@ -2704,7 +2767,13 @@ export function App() {
 
   function canClaimTask(task: Task) {
     return task.status === "todo" && !task.archivedAt && task.source !== "jira"
+      && task.relations.blockedBy.every((relation) => relation.status === "done")
       && !taskPresentations[task.id]?.processing.running;
+  }
+
+  function canStartIssue(task: Task) {
+    return !task.archivedAt && ["todo", "in_progress", "blocked"].includes(task.status)
+      && task.relations.blockedBy.every((relation) => relation.status === "done");
   }
 
   async function claimTask(task: Task) {
@@ -2733,6 +2802,7 @@ export function App() {
   async function resumeOriginalConversation(task: Task) {
     const { thread } = await dispatchIssueToCodex(task.id, undefined, issueCodexThreadIds[task.id]);
     setDispatchedAiThread(thread);
+    return thread;
   }
 
   async function recoverTask(task: Task) {
@@ -2740,8 +2810,11 @@ export function App() {
     setOpeningThreadTaskId(task.id);
     setActionError(null);
     try {
-      await resumeOriginalConversation(task);
-      showToast(text(`已在原会话继续执行 ${task.identifier}。`, `Resumed ${task.identifier} in its original conversation.`));
+      const thread = await resumeOriginalConversation(task);
+      showToast(text(`已在原会话继续执行 ${task.identifier}。`, `Resumed ${task.identifier} in its original conversation.`), {
+        label: text("查看 AI 会话", "View AI chat"),
+        run: () => openAiExecutionInPopup(thread),
+      });
     } catch (error) {
       const reason = error instanceof ApiError && error.code === "THREAD_BUSY"
         ? text("原会话正在执行。", "The original conversation is already running.")
@@ -2892,6 +2965,10 @@ export function App() {
     setDraggedTaskHeight(0);
     setDropTarget(null);
     if (!task || (taskSort !== "default" && task.status === destination)) return;
+    if (destination === "done" && displayedIssueStatus(boardHierarchy.issues, task) === "in_review") {
+      openTaskDetail(task);
+      return;
+    }
     setSettlingTaskId(task.id);
     window.setTimeout(() => {
       setSettlingTaskId((current) => current === task.id ? null : current);
@@ -3274,8 +3351,37 @@ export function App() {
         && codexProjectContextForTaskProject(projectId)?.codexProjectKind !== "remote"));
   }
 
+  function hasIssueAiWorkspace(projectId: string, binding?: CodexThreadBinding | null) {
+    if (binding?.codexProjectKind === "remote") return true;
+    if (projectId === GLOBAL_PROJECT_ID) return false;
+    return Boolean(taskboardMetadata?.mode === "cloud"
+      ? deviceWorkspacePaths[projectId]
+      : deviceWorkspacePaths[projectId] || projects.find((project) => project.id === projectId)?.workspacePath
+        || codexProjectContextForTaskProject(projectId)?.workspacePath);
+  }
+
+  function canDispatchIssueInPopup(task: Task) {
+    return canStartIssue(task) && !taskPresentations[task.id]?.processing.running
+      && canRunInPopup(task.projectId, task.threadBinding)
+      && (task.projectId === GLOBAL_PROJECT_ID || hasIssueAiWorkspace(task.projectId, task.threadBinding));
+  }
+
+  async function markDispatchedIssueInProgress(task: Task, thread: AiChatThread) {
+    // A new conversation still needs to claim the issue with its own binding.
+    if (task.status === "in_progress" || task.source === "jira" || !task.threadBinding
+      || normalizeCodexThreadId(task.threadBinding.threadId) !== thread.codexThreadId) return;
+    try {
+      const latest = await getTask(task.id);
+      if (!latest.archivedAt && latest.version === task.version) {
+        await updateTaskProperties(latest, { status: "in_progress" });
+      }
+    } catch {
+      showToast(text("AI 已开始。议题状态未同步，请刷新后查看。", "AI started. Refresh to check the issue status."));
+    }
+  }
+
   async function dispatchLocalIssue(task: Task, destination: CodexRunDestination) {
-    const { thread } = await dispatchIssueToCodex(task.id, undefined, undefined, readDispatchSettings());
+    const { thread, run } = await dispatchIssueToCodex(task.id, undefined, undefined, readDispatchSettings());
     setDispatchedAiThread(thread);
     if (destination === "popup") {
       openAiExecutionInPopup(thread);
@@ -3283,6 +3389,7 @@ export function App() {
       if (isAllProjects) openTaskDetail(task);
       openAiExecution(thread, task.threadBinding);
     }
+    if (run.status === "running" && canStartIssue(task)) await markDispatchedIssueInProgress(task, thread);
   }
 
   async function dispatchTaskComment(task: Task, comment: { id: string }, destination: CodexRunDestination) {
@@ -3292,16 +3399,7 @@ export function App() {
       if (destination === "popup") openAiExecutionInPopup(thread);
       else openAiExecution(thread, task.threadBinding);
       showToast(text("评论已交给 Codex。", "Comment sent to Codex."));
-      if (run.status === "running" && task.status !== "in_progress") {
-        try {
-          const latest = await getTask(task.id);
-          if (!latest.archivedAt && latest.status === task.status) {
-            await updateTaskProperties(latest, { status: "in_progress" });
-          }
-        } catch {
-          showToast(text("AI 已开始。议题状态未同步，请刷新后查看。", "AI started. Refresh to check the issue status."));
-        }
-      }
+      if (run.status === "running") await markDispatchedIssueInProgress(task, thread);
     } catch (error) {
       const reason = error instanceof ApiError && error.code === "CODEX_THREAD_IN_USE"
         ? text(
@@ -3309,13 +3407,7 @@ export function App() {
           "The original Codex conversation is open in another window or terminal. Close it there, then retry.",
         )
         : errorMessage(error);
-      showToast(text(
-        `评论已保存，提交给 Codex 失败。${reason}`,
-        `Comment saved. Sending it to Codex failed. ${reason}`,
-      ), {
-        label: text("重试", "Retry"),
-        run: () => void dispatchTaskComment(task, comment, destination),
-      });
+      throw new Error(reason);
     }
   }
 
@@ -3719,6 +3811,7 @@ export function App() {
               {detailTask && (
                 <button
                   className="detail-back-button"
+                  ref={detailBackButtonRef}
                   type="button"
                   aria-label={detailBackLabel}
                   title={`${detailBackLabel} (Esc)`}
@@ -3751,6 +3844,7 @@ export function App() {
                     setProjectMenuOpen((current) => !current);
                   }}
                 >
+                  <span className="header-project-mark"><LinearIcon name="folder" /></span>
                   <span className="project-name">{headerProjectName}</span>
                   <TaskboardIcon className="project-switcher-chevron" name="dropdown" />
                 </button>
@@ -3870,16 +3964,6 @@ export function App() {
           <div className="header-actions">
             {localAiChatAvailable && <DispatchModelSettings />}
             {detailTask?.archivedAt && <span className="header-archive-state">{text("已归档", "Archived")}</span>}
-            {detailTask && canClaimTask(detailTask) && (
-              <button
-                className="issue-run-trigger no-drag"
-                type="button"
-                disabled={openingThreadTaskId === detailTask.id}
-                onClick={() => void claimTask(detailTask)}
-              >
-                {text("认领给我", "Claim for myself")}
-              </button>
-            )}
             {detailTask && detailCanRun && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
               && !taskPresentations[detailTask.id]?.processing.running && (
               <button
@@ -3891,22 +3975,8 @@ export function App() {
                 onClick={() => void openTaskInThread(detailTask)}
               >
                 <TaskboardIcon name="automationPlay" />
-                <span>{text("交给 Codex", "Run in Codex")}</span>
+                <span>{text("在 Codex 中运行", "Run in Codex")}</span>
               </button>
-            )}
-            {detailTask && detailCanRun && !detailTask.archivedAt && selectedProject && !recoverableTaskIds.has(detailTask.id)
-              && !taskPresentations[detailTask.id]?.processing.running
-              && canRunInPopup(detailTask.projectId, detailTask.threadBinding) && (
-                <button
-                  className="issue-run-trigger no-drag"
-                  type="button"
-                  disabled={openingThreadTaskId !== null}
-                  aria-busy={openingThreadTaskId === detailTask.id}
-                  onClick={() => void openTaskInThread(detailTask, "popup")}
-                >
-                  <TaskboardIcon name="automationPlay" />
-                  <span>{text("在右下角运行", "Run in Taskboard popup")}</span>
-                </button>
             )}
             {selectedProject && (
               <ProjectAutomationMenu
@@ -3933,11 +4003,14 @@ export function App() {
             )}
             {canPlanTasks && (
               <button
-                className="issue-run-trigger no-drag"
+                className="issue-run-trigger plan-task-trigger no-drag"
                 type="button"
                 onClick={() => setTaskPlanTarget({ goal: planGoal })}
+                aria-label={planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
+                title={planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
               >
-                {planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}
+                <LinearIcon name="sparkle" />
+                <span>{planGoal ? text("AI 拆解任务", "Plan tasks with AI") : text("交给 AI 一件事", "Plan a goal with AI")}</span>
               </button>
             )}
             {canCreateIssue && (
@@ -3956,80 +4029,54 @@ export function App() {
         </header>
 
         {selectedProjectId && !detailTask && <div className="board-toolbar">
-          <div className="view-tabs" aria-label={text("看板视图", "Board views")}>
-            <button
-              className={`view-tab${boardView === "dashboard" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "dashboard"}
-              onClick={() => selectBoardView("dashboard")}
-            >
-              {text("仪表盘", "Dashboard")}
-            </button>
-            <button
-              className={`view-tab${boardView === "issues" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "issues"}
-              onClick={() => selectBoardView("issues")}
-            >
-              {text("议题看板", "Issue board")}
-            </button>
-            <button
-              className={`view-tab${boardView === "list" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "list"}
-              onClick={() => selectBoardView("list")}
-            >
-              {text("列表视图", "List")}
-            </button>
-            <button
-              className={`view-tab${boardView === "gantt" ? " active" : ""}`}
-              type="button"
-              aria-pressed={boardView === "gantt"}
-              onClick={() => selectBoardView("gantt")}
-            >
-              {text("甘特图", "Gantt")}
-            </button>
-            {!isAllProjects && (
+          <div className="view-tabs" role="tablist" aria-label={text("看板视图", "Board views")} onKeyDown={handleViewNavigation}>
+            {boardViews.map(({ value, label, icon }) => (
               <button
-                className={`view-tab${boardView === "readme" ? " active" : ""}`}
+                key={value}
+                id={`workspace-tab-${value}`}
+                className="view-tab"
                 type="button"
-                aria-pressed={boardView === "readme"}
-                onClick={() => selectBoardView("readme")}
+                role="tab"
+                aria-selected={boardView === value}
+                aria-controls="workspace-view"
+                tabIndex={boardView === value ? 0 : -1}
+                onClick={() => selectBoardView(value)}
               >
-                {text("项目文档", "Project Docs")}
+                <LinearIcon name={icon} />
+                <span>{label}</span>
               </button>
-            )}
+            ))}
           </div>
-          {(boardView === "issues" || boardView === "list" || boardView === "gantt") && <div className="toolbar-tools">
-            <RootIssueFilter
-              roots={rootIssues}
-              selected={rootIssue}
-              onChange={(task) => {
-                setRootIssueId(task?.id ?? null);
-              }}
-            />
-            <div className={`search-field${search ? " has-value" : ""}`} title={rootIssue
+          <div className="toolbar-tools">
+            <div className={`search-field${visibleSearch ? " has-value" : ""}`} title={rootIssue
               ? text("在根议题下搜索 (/)", "Search within root issue (/)")
               : text("搜索议题 (/)", "Search issues (/)")}>
               <TaskboardIcon className="search-icon" name="search" />
               <input
                 id="task-search"
                 type="search"
+                aria-keyshortcuts="/"
                 aria-label={rootIssue
                   ? text("在根议题下搜索", "Search within root issue")
                   : text("搜索议题", "Search issues")}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                value={visibleSearch}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setSearch(value);
+                  if (value.trim() && !showsIssueFilters) selectBoardView("list");
+                }}
+                onKeyDown={handleIssueSearchKeyDown}
                 placeholder={rootIssue
                   ? text("在此议题下搜索…", "Search within issue…")
                   : text("搜索议题…", "Search issues…")}
               />
-              {!search && <kbd>/</kbd>}
-              {search && (
+              {!visibleSearch && <kbd aria-hidden="true">/</kbd>}
+              {visibleSearch && (
                 <button
                   className="search-clear"
                   type="button"
                   aria-label={text("清除搜索", "Clear search")}
+                  title={text("清除搜索 (Esc)", "Clear search (Esc)")}
                   onClick={() => {
                     setSearch("");
                     document.getElementById("task-search")?.focus();
@@ -4039,6 +4086,11 @@ export function App() {
                 </button>
               )}
             </div>
+            {showsIssueFilters && <RootIssueFilter
+              roots={rootIssues}
+              selected={rootIssue}
+              onChange={(task) => setRootIssueId(task?.id ?? null)}
+            />}
             {boardView === "gantt" && (
               <div className="gantt-toolbar-controls">
                 <label className="gantt-hide-completed">
@@ -4066,7 +4118,7 @@ export function App() {
                 </div>
               </div>
             )}
-            <TaskFilterMenu
+            {showsIssueFilters && <TaskFilterMenu
               tasks={filterMenuTasks}
               search={search}
               labels={availableLabels}
@@ -4074,7 +4126,7 @@ export function App() {
               onChange={setFilters}
               sort={taskSort}
               onSortChange={setTaskSort}
-            />
+            />}
             {boardView === "issues" && (isAllProjects || selectedProject) && (
               <BoardCardDisplayMenu
                 settings={boardDisplaySettings}
@@ -4097,7 +4149,7 @@ export function App() {
                 <TaskboardIcon name="panel" />
               </button>
             )}
-          </div>}
+          </div>
         </div>}
 
         {(loadError || actionErrorText) && (
@@ -4127,6 +4179,12 @@ export function App() {
           </div>
         )}
 
+        <div
+          className="workspace-view"
+          id="workspace-view"
+          role={selectedProjectId && !detailTask ? "tabpanel" : undefined}
+          aria-labelledby={selectedProjectId && !detailTask ? `workspace-tab-${boardView}` : undefined}
+        >
         {detailTask && selectedProject ? (
           <TaskDetail
             key={detailTask.id}
@@ -4136,6 +4194,9 @@ export function App() {
             aiRunFailed={detailAiThread?.status === "failed"}
             recoverPending={openingThreadTaskId !== null}
             onRecoverAi={detailCanRun && recoverableTaskIds.has(detailTask.id) ? () => void recoverTask(detailTask) : undefined}
+            onStartAi={canDispatchIssueInPopup(detailTask) && !recoverableTaskIds.has(detailTask.id)
+              ? () => void openTaskInThread(detailTask, "popup") : undefined}
+            onClaim={canClaimTask(detailTask) ? () => claimTask(detailTask) : undefined}
             tasks={tasks.filter((task) => task.projectId === detailTask.projectId)}
             referenceTasks={referenceTasks.filter((task) => task.projectId === detailTask.projectId)}
             currentUser={currentUser}
@@ -4176,7 +4237,10 @@ export function App() {
             onPreviewAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecutionInPopup(detailAiThread)
               : undefined}
-            onDispatchComment={localAiChatAvailable && !detailTask.archivedAt ? dispatchTaskComment : undefined}
+            onDispatchComment={!detailTask.archivedAt && canRunInPopup(detailTask.projectId, detailTask.threadBinding)
+              && (detailTask.projectId === GLOBAL_PROJECT_ID || hasIssueAiWorkspace(detailTask.projectId, detailTask.threadBinding))
+              ? dispatchTaskComment : undefined}
+            preferAiComments={hasIssueAiWorkspace(detailTask.projectId, detailTask.threadBinding)}
             onCopy={(text, message) => void copyText(text, message)}
             onError={setActionError}
           />
@@ -4260,8 +4324,6 @@ export function App() {
             canClaimTask={canClaimTask}
             presentations={taskPresentations}
             currentUser={currentUser}
-            animateSummary={dashboardSummaryAnimatedProjectId !== selectedProjectId}
-            onSummaryAnimationStart={markDashboardSummaryAnimationStarted}
             onOpenTask={openTaskDetail}
             onOpenConversation={openTaskConversation}
           />
@@ -4275,10 +4337,14 @@ export function App() {
             hasActiveFilters={hasActiveTaskFilters}
             scope={issueListScope}
             onScopeChange={setIssueListScope}
+            collapsedStatuses={collapsedIssueStatuses}
+            onToggleStatus={toggleIssueListStatus}
             onClearFilters={clearTaskSearch}
             canClearFilters={hasSearchTerms}
             canClaim={canClaimTask}
             onClaim={claimTask}
+            canDispatch={canDispatchIssueInPopup}
+            onDispatch={(task) => void openTaskInThread(task, "popup")}
             recoverableTaskIds={recoverableTaskIds}
             onRecover={recoverTask}
             actionPending={openingThreadTaskId !== null}
@@ -4353,7 +4419,6 @@ export function App() {
             style={{
               "--main-column-count": mainColumnCount,
               "--main-board-min-width": `${mainBoardMinWidth}px`,
-              "--main-board-max-width": `${mainBoardMaxWidth}px`,
               "--other-tasks-width": otherTasksWidth,
             } as CSSProperties}
           >
@@ -4420,7 +4485,7 @@ export function App() {
                         onRecover={recoverTask}
                         onRecoverAll={recoverTasks}
                         onDispatch={(task) => openTaskInThread(task, "popup")}
-                        canDispatch={(task) => canRunInPopup(task.projectId, task.threadBinding)}
+                        canDispatch={canDispatchIssueInPopup}
                         openingThreadTaskId={openingThreadTaskId}
                         onContextMenu={openTaskContextMenu}
                         onDragStart={startTaskDrag}
@@ -4476,6 +4541,7 @@ export function App() {
           </div>
           </>
         )}
+        </div>
       </main>
 
       {projectContextMenu && (
@@ -4704,8 +4770,11 @@ export function App() {
               ? { ...project, issueCount: project.issueCount + addedCount }
               : project));
             setTaskPlanTarget(null);
-            openTaskDetail(goal);
-            showToast(text(`已创建 ${createdTasks.length} 项任务`, `Created ${createdTasks.length} tasks`));
+            openTaskDetail(firstTask ?? goal);
+            showToast(text(`已创建 ${createdTasks.length} 项任务`, `Created ${createdTasks.length} tasks`), firstTask ? {
+              label: text("查看目标", "View goal"),
+              run: () => openTaskDetailRef.current(goal),
+            } : undefined);
             if (firstTask) void openTaskInThread(firstTask, canRunInPopup(goal.projectId) ? "popup" : "codex");
           }}
         />
@@ -4730,6 +4799,7 @@ export function App() {
           developmentScan={developmentScan}
           developmentScanLoading={developmentScanLoading}
           canRunInPopup={editorProjectId !== null && canRunInPopup(editorProjectId)}
+          canRunAutomatically={editorProjectId !== null && hasIssueAiWorkspace(editorProjectId)}
           canDraftWithAi={localAiChatAvailable}
           onCreateWithAi={localAiChatAvailable ? (parent, status, notes) => {
             const identifier = parent.identifier;
@@ -4763,7 +4833,13 @@ export function App() {
           labels={availableLabels}
           onClose={closeContextMenu}
           onEdit={openTaskDetail}
-          onStatusChange={(task, status) => void moveTask(task, status)}
+          onStatusChange={(task, status) => {
+            if (status === "done" && displayedIssueStatus(boardHierarchy.issues, task) === "in_review") {
+              openTaskDetail(task);
+            } else {
+              void moveTask(task, status);
+            }
+          }}
           onPriorityChange={(task, nextPriority) => void updateTaskProperties(
             task,
             { priority: nextPriority },

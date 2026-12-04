@@ -2051,6 +2051,7 @@ export class TaskboardDatabase {
 
     this.database.exec("BEGIN IMMEDIATE");
     try {
+      this.#requireAgentDeliveryComment(current, changes.status, actor);
       const result = this.database.prepare(`
         UPDATE tasks SET ${assignments.join(", ")} WHERE id = ? AND version = ?
       `).run(...values);
@@ -2118,6 +2119,7 @@ export class TaskboardDatabase {
       : "";
     this.database.exec("BEGIN IMMEDIATE");
     try {
+      this.#requireAgentDeliveryComment(current, status, actor);
       const result = this.database.prepare(`
         UPDATE tasks
         SET status = ?, sort_order = ?, ${threadAssignment}${sessionAssignment} version = version + 1, updated_at = ?
@@ -2138,6 +2140,33 @@ export class TaskboardDatabase {
       throw error;
     }
     return this.getTask(current.id);
+  }
+
+  #requireAgentDeliveryComment(task, status, actor) {
+    if (
+      actor.type !== "agent" || task.source !== "local" || task.status === status
+      || (status !== "in_review" && status !== "done")
+    ) return;
+
+    // An acceptance from review can use that round's existing delivery comment.
+    const comment = this.database.prepare(`
+      SELECT 1 FROM comments
+      WHERE task_id = ? AND author_type = 'agent' AND created_at >= COALESCE((
+        SELECT MAX(activity.created_at)
+        FROM task_activities AS activity, json_each(activity.changes) AS change
+        WHERE activity.task_id = ?
+          AND json_extract(change.value, '$.field') = 'status'
+          AND (? != 'in_review' OR json_extract(change.value, '$.after') != 'in_review')
+      ), ?)
+      LIMIT 1
+    `).get(task.id, task.id, task.status, task.createdAt);
+    if (!comment) {
+      throw new ApiError(
+        409,
+        "AGENT_DELIVERY_COMMENT_REQUIRED",
+        "先在本议题用 taskctl comment add 记录本轮处理结果、验证证据和待验项，再更新状态。",
+      );
+    }
   }
 
   archiveTask(id, version, threadId, threadBinding, actor, agentSession) {

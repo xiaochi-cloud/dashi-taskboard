@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import "./DashboardView.css";
 import dueDoneIcon from "../assets/figma-taskboard/dashboard-due-done.svg";
@@ -15,6 +15,7 @@ import type {
 } from "../taskConversations";
 import type { ActorIdentity, ProjectSummary, Task } from "../types";
 import { ActorAvatar } from "./ActorAvatar";
+import { LinearIcon } from "./LinearIcon";
 import { PriorityIcon, StatusIcon } from "./SemanticIcons";
 import { TaskConversationMenu } from "./TaskConversationMenu";
 
@@ -33,8 +34,6 @@ interface DashboardViewProps {
   canClaimTask: (task: Task) => boolean;
   presentations: Record<string, TaskCardPresentation>;
   currentUser: ActorIdentity;
-  animateSummary: boolean;
-  onSummaryAnimationStart: (projectId: string) => void;
   onOpenTask: (task: Task) => void;
   onOpenConversation: (conversation: TaskConversationItem) => void;
 }
@@ -137,85 +136,6 @@ function shortDate(value: string, locale: string) {
     .format(new Date(`${value}T12:00:00`));
 }
 
-function DashboardSummary({
-  projectId,
-  summary,
-  summaryReady,
-  animateSummary,
-  onSummaryAnimationStart,
-}: Pick<DashboardViewProps, "projectId" | "animateSummary" | "onSummaryAnimationStart"> & {
-  summary: string;
-  summaryReady: boolean;
-}) {
-  const { text } = useTaskboardI18n();
-  const [displayedSummary, setDisplayedSummary] = useState("");
-  const [summaryTyping, setSummaryTyping] = useState(true);
-  const [animateSummaryOnMount] = useState(animateSummary);
-  const summaryAnimationStartedRef = useRef(false);
-  const summaryTypedRef = useRef(false);
-
-  useEffect(() => {
-    if (!animateSummaryOnMount || summaryAnimationStartedRef.current) return;
-    summaryAnimationStartedRef.current = true;
-    onSummaryAnimationStart(projectId);
-  }, [animateSummaryOnMount, onSummaryAnimationStart, projectId]);
-
-  useEffect(() => {
-    if (!summaryReady) {
-      setDisplayedSummary("");
-      setSummaryTyping(animateSummaryOnMount);
-      return undefined;
-    }
-
-    if (!animateSummaryOnMount || summaryTypedRef.current) {
-      setDisplayedSummary(summary);
-      setSummaryTyping(false);
-      return undefined;
-    }
-
-    const characters = Array.from(summary);
-    let index = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    summaryTypedRef.current = true;
-    setDisplayedSummary("");
-    setSummaryTyping(true);
-
-    function typeNextCharacter() {
-      index += 1;
-      setDisplayedSummary(characters.slice(0, index).join(""));
-      if (index >= characters.length) {
-        setSummaryTyping(false);
-        return;
-      }
-
-      const character = characters[index - 1];
-      const delay = /[。！？]/.test(character)
-        ? 140
-        : /[，；：]/.test(character)
-          ? 80
-          : character === " "
-            ? 12
-            : 26;
-      timer = setTimeout(typeNextCharacter, delay);
-    }
-
-    timer = setTimeout(typeNextCharacter, 180);
-    return () => clearTimeout(timer);
-  }, [animateSummaryOnMount, projectId, summary, summaryReady]);
-
-  return (
-    <section className="dashboard-codex-summary" aria-label={text("Codex 项目总结", "Codex project summary")}>
-      <div className="dashboard-summary-bubble">
-        <p
-          className={summaryTyping ? "is-typing" : undefined}
-          aria-label={summaryReady ? summary : text("Codex 正在整理项目总结", "Codex is preparing the project summary")}
-        >{displayedSummary}</p>
-      </div>
-      <img className="dashboard-codex-mark" src="codex-agent-logo.png" alt="" aria-hidden="true" />
-    </section>
-  );
-}
-
 function DashboardProgressChart({ progressData, todayValue }: {
   progressData: ReturnType<typeof buildProgressData>;
   todayValue: number;
@@ -285,8 +205,8 @@ function DashboardProgressChart({ progressData, todayValue }: {
         >
           <defs>
             <linearGradient id="dashboard-progress-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#22b889" stopOpacity=".18" />
-              <stop offset="1" stopColor="#22b889" stopOpacity="0" />
+              <stop offset="0" stopColor="var(--success)" stopOpacity=".18" />
+              <stop offset="1" stopColor="var(--success)" stopOpacity="0" />
             </linearGradient>
           </defs>
 
@@ -411,8 +331,6 @@ export function DashboardView({
   canClaimTask,
   presentations,
   currentUser,
-  animateSummary,
-  onSummaryAnimationStart,
   onOpenTask,
   onOpenConversation,
 }: DashboardViewProps) {
@@ -723,7 +641,7 @@ export function DashboardView({
                 const status = displayedIssueStatus(hierarchy, task);
                 const projectName = projectNames?.[task.projectId];
                 return (
-                  <button className="dashboard-queue-row" type="button" onClick={() => {
+                  <button className="dashboard-queue-row" data-issue-entry={`queue-${task.id}`} type="button" onClick={() => {
                     onQueueChange(selectedQueue.id);
                     onOpenTask(task);
                   }} key={task.id}>
@@ -737,68 +655,72 @@ export function DashboardView({
                     </span>
                     {selectedQueue.id === "overdue" && task.dueDate &&
                       <time dateTime={task.dueDate}>{shortDate(task.dueDate, locale)}</time>}
-                    <span className="dashboard-queue-action">{selectedQueue.action} <span aria-hidden="true">→</span></span>
+                    <span className="dashboard-queue-action">{selectedQueue.action} <LinearIcon name="chevronRight" /></span>
                   </button>
                 );
               }) : <div className="dashboard-empty" role="status">{selectedQueue.empty}</div>}
             </div>
           </section>
 
-          <section className="dashboard-panel dashboard-running-panel">
-            <header><span>{text("正在执行", "Running now")}</span><b>{runningTasks.length}</b></header>
-            <div className="dashboard-task-list">
-              {runningTasks.length ? runningTasks.map((task) => (
-                <article className="dashboard-running-card" key={task.id}>
-                  <button type="button" className="dashboard-running-open" onClick={() => onOpenTask(task)}>
-                    <small>{[projectNames?.[task.projectId], task.externalKey ?? task.identifier].filter(Boolean).join(" · ")}</small>
-                    <strong>{task.title}</strong>
-                  </button>
-                  <div className="dashboard-running-footer">
-                    <span className="task-processing is-running">
-                      <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />
-                      <span className="task-processing-label">{text("AI 正在处理", "AI working")}</span>
-                    </span>
-                    <TaskConversationMenu
-                      conversations={presentations[task.id].conversations}
-                      onOpenConversation={onOpenConversation}
-                    />
-                  </div>
-                </article>
-              )) : <div className="dashboard-empty">{text("当前没有运行中的 Codex 会话。", "No Codex conversations are running.")}</div>}
-            </div>
-          </section>
-        </div>
-
-        <div className="dashboard-overview">
-          <header className="dashboard-heading">
-            <h2>{text("顶层议题完成度", "Top-level issue completion")}</h2>
-            <div className="dashboard-hero-value">
-              <strong>{projectCompletion.total > 0 ? `${projectCompletion.percentage}%` : "—"}</strong>
-              <span>{projectCompletion.total > 0
-                ? text(`${projectCompletion.accepted}/${projectCompletion.total} 个顶层议题完成`, `${projectCompletion.accepted}/${projectCompletion.total} top-level issues complete`)
-                : text("暂无顶层议题", "No top-level issues")}
-                {projectCompletion.workItems.total > 0 && <>
-                  <br />
-                  {text(
+          <div className="dashboard-overview">
+            <div className="dashboard-panel dashboard-insight">
+              <header className="dashboard-heading">
+                <div
+                  className="dashboard-completion-gauge"
+                  role={projectCompletion.total > 0 ? "progressbar" : undefined}
+                  aria-labelledby={projectCompletion.total > 0 ? "dashboard-completion-title" : undefined}
+                  aria-valuenow={projectCompletion.total > 0 ? projectCompletion.percentage : undefined}
+                  style={{ "--completion": `${projectCompletion.percentage}%` } as CSSProperties}
+                >
+                  <strong aria-hidden="true">{projectCompletion.total > 0 ? `${projectCompletion.percentage}%` : "—"}</strong>
+                </div>
+                <div className="dashboard-completion-copy">
+                  <h2 id="dashboard-completion-title">{text("顶层议题完成度", "Top-level issue completion")}</h2>
+                  <p>{projectCompletion.total > 0
+                    ? text(`${projectCompletion.accepted}/${projectCompletion.total} 个顶层议题完成`, `${projectCompletion.accepted}/${projectCompletion.total} top-level issues complete`)
+                    : text("暂无顶层议题", "No top-level issues")}</p>
+                  {projectCompletion.workItems.total > 0 && <p>{text(
                     `${projectCompletion.workItems.completed}/${projectCompletion.workItems.total} 个目标执行项完成`,
                     `${projectCompletion.workItems.completed}/${projectCompletion.workItems.total} goal work items complete`,
-                  )}
-                </>}
-              </span>
+                  )}</p>}
+                </div>
+              </header>
+              <section className="dashboard-codex-summary" aria-labelledby="dashboard-summary-title" aria-busy={!summaryReady}>
+                <header>
+                  <img className="dashboard-codex-mark" src="codex-agent-logo.png" alt="" />
+                  <h2 id="dashboard-summary-title">{text("Codex 项目总结", "Codex project summary")}</h2>
+                </header>
+                <p>{summaryBody}</p>
+                {projectSummary?.summary && projectSummary.updatedAt && <time dateTime={projectSummary.updatedAt}>
+                  {text("更新于", "Updated")} {new Date(projectSummary.updatedAt).toLocaleString(locale)}
+                </time>}
+              </section>
             </div>
-          </header>
 
-          <DashboardSummary
-            projectId={projectId}
-            summary={summaryBody}
-            summaryReady={summaryReady}
-            animateSummary={animateSummary}
-            onSummaryAnimationStart={onSummaryAnimationStart}
-          />
-          {projectSummary?.summary && projectSummary.updatedAt && <p className="dashboard-summary-time">{text(
-            `AI 总结更新于 ${new Date(projectSummary.updatedAt).toLocaleString(locale)}`,
-            `AI summary updated ${new Date(projectSummary.updatedAt).toLocaleString(locale)}`,
-          )}</p>}
+            <section className="dashboard-panel dashboard-running-panel">
+              <header><h2><LinearIcon name="terminal" />{text("正在执行", "Running now")}</h2><b>{runningTasks.length}</b></header>
+              <div className="dashboard-task-list">
+                {runningTasks.length ? runningTasks.map((task) => (
+                  <article className="dashboard-running-card" key={task.id}>
+                    <button type="button" className="dashboard-running-open" data-issue-entry={`running-${task.id}`} onClick={() => onOpenTask(task)}>
+                      <small>{[projectNames?.[task.projectId], task.externalKey ?? task.identifier].filter(Boolean).join(" · ")}</small>
+                      <strong>{task.title}</strong>
+                    </button>
+                    <div className="dashboard-running-footer">
+                      <span className="task-processing is-running">
+                        <img className="task-processing-glyph" src={processingAnimation} alt="" aria-hidden="true" />
+                        <span className="task-processing-label">{text("AI 正在处理", "AI working")}</span>
+                      </span>
+                      <TaskConversationMenu
+                        conversations={presentations[task.id].conversations}
+                        onOpenConversation={onOpenConversation}
+                      />
+                    </div>
+                  </article>
+                )) : <div className="dashboard-empty">{text("当前没有运行中的 Codex 会话。", "No Codex conversations are running.")}</div>}
+              </div>
+            </section>
+          </div>
         </div>
 
         <div className="dashboard-metrics">

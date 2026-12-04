@@ -12,7 +12,6 @@ import { TaskConversationMenu } from "./TaskConversationMenu";
 import { TaskPropertyPicker } from "./TaskPropertyPicker";
 
 const STATUS_ORDER: TaskStatus[] = ["in_progress", "in_review", "blocked", "todo", "backlog", "done", "canceled"];
-const COLLAPSED_BY_DEFAULT = new Set<TaskStatus>(["done", "canceled"]);
 export type IssueListScope = "all" | "mine" | "ai" | "todo" | "review";
 
 interface IssueListViewProps {
@@ -24,10 +23,14 @@ interface IssueListViewProps {
   hasActiveFilters: boolean;
   scope: IssueListScope;
   onScopeChange: (scope: IssueListScope) => void;
+  collapsedStatuses: ReadonlySet<TaskStatus>;
+  onToggleStatus: (status: TaskStatus) => void;
   onClearFilters: () => void;
   canClearFilters: boolean;
   canClaim: (task: Task) => boolean;
   onClaim: (task: Task) => Promise<boolean>;
+  canDispatch: (task: Task) => boolean;
+  onDispatch: (task: Task) => void;
   recoverableTaskIds: ReadonlySet<string>;
   onRecover: (task: Task) => Promise<void>;
   actionPending: boolean;
@@ -54,10 +57,14 @@ export function IssueListView({
   hasActiveFilters,
   scope,
   onScopeChange,
+  collapsedStatuses,
+  onToggleStatus,
   onClearFilters,
   canClearFilters,
   canClaim,
   onClaim,
+  canDispatch,
+  onDispatch,
   recoverableTaskIds,
   onRecover,
   actionPending,
@@ -66,7 +73,6 @@ export function IssueListView({
   onUpdate,
 }: IssueListViewProps) {
   const { language, locale, text } = useTaskboardI18n();
-  const [collapsed, setCollapsed] = useState(() => new Set(COLLAPSED_BY_DEFAULT));
   const [priorityMenuTaskId, setPriorityMenuTaskId] = useState<string | null>(null);
   const [assigneeMenuTaskId, setAssigneeMenuTaskId] = useState<string | null>(null);
   const [claimingTaskId, setClaimingTaskId] = useState<string | null>(null);
@@ -98,15 +104,6 @@ export function IssueListView({
     else groups.set(status, [task]);
   }
 
-  function toggleStatus(status: TaskStatus) {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(status)) next.delete(status);
-      else next.add(status);
-      return next;
-    });
-  }
-
   return (
     <div className="issue-list-view" ref={scrollRef}>
       <div className="issue-list-scopes" role="group" aria-label={text("议题快捷筛选", "Quick issue filters")}>
@@ -134,11 +131,11 @@ export function IssueListView({
         {STATUS_ORDER.map((status) => {
           const statusTasks = groups.get(status);
           if (!statusTasks) return null;
-          const isCollapsed = collapsed.has(status);
+          const isCollapsed = collapsedStatuses.has(status);
           const statusLabel = taskStatusLabel(language, status);
           return (
             <section className={`issue-list-group status-${status}`} key={status}>
-              <button className="issue-list-group-header" type="button" onClick={() => toggleStatus(status)} aria-expanded={!isCollapsed}>
+              <button className="issue-list-group-header" type="button" onClick={() => onToggleStatus(status)} aria-expanded={!isCollapsed}>
                 <LinearIcon name={isCollapsed ? "chevronRight" : "chevronDown"} />
                 <span className="issue-list-status-icon"><StatusIcon status={status} color="currentColor" size={14} /></span>
                 <strong>{statusLabel}</strong>
@@ -156,14 +153,21 @@ export function IssueListView({
                       : [{ value: currentAssigneeKey, label: task.assignee.name, icon: <ActorAvatar actor={task.assignee} /> }, ...assigneeOptions];
                     return (
                       <li className={`issue-list-row${presentation?.unread ? " is-unread" : ""}`} key={task.id}>
-                        <button className="issue-list-title-cell" type="button" onClick={() => onOpenTask(task)} title={task.title}>
+                        <button className="issue-list-title-cell" data-issue-entry={`list-${task.id}`} type="button" onClick={() => onOpenTask(task)} title={task.title}>
                           <small>{displayIdentifier}</small>
                           <strong>{task.title}</strong>
                           {presentation?.unread && <span className="task-unread-dot" role="img" aria-label={text("有未读更新", "Unread updates")} />}
                         </button>
                         <span className="issue-list-metadata" aria-label={text("议题属性", "Issue properties")}>
+                          {status === "todo" && canDispatch(task) && (
+                            <button type="button" className="issue-run-trigger" disabled={actionPending || claimingTaskId !== null}
+                              aria-label={text(`交给 AI ${displayIdentifier}`, `Send ${displayIdentifier} to AI`)}
+                              onClick={() => onDispatch(task)}>
+                              {text("交给 AI", "Send to AI")}
+                            </button>
+                          )}
                           {canClaim(task) && (
-                            <button type="button" className="issue-run-trigger" disabled={claimingTaskId !== null}
+                            <button type="button" className="issue-run-trigger" disabled={actionPending || claimingTaskId !== null}
                               aria-label={text(`认领给我 ${displayIdentifier}`, `Claim ${displayIdentifier} for myself`)}
                               onClick={async () => {
                                 setClaimingTaskId(task.id);

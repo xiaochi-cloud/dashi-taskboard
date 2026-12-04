@@ -11,6 +11,7 @@ import {
   writeInlineMediaClipboard,
 } from "../documentModel";
 import { MarkdownDocument } from "./MarkdownDocument";
+import { isHtmlAttachment } from "./HtmlAttachmentPreview";
 import { LinearIcon } from "./LinearIcon";
 import { StatusIcon } from "./SemanticIcons";
 
@@ -128,6 +129,7 @@ export const DescriptionDocument = memo(function DescriptionDocument({
   onOpenAttachment?: (event: MouseEvent<HTMLAnchorElement>, attachment: Attachment) => void;
   onCopyAttachmentPath?: (path: string, announcement: string) => void;
 }) {
+  const { text } = useTaskboardI18n();
   const [previewImage, setPreviewImage] = useState<{
     src: string; alt: string;
   } | null>(null);
@@ -195,7 +197,9 @@ export const DescriptionDocument = memo(function DescriptionDocument({
               </span>
               <span className="attachment-copy composer-attachment-copy">
                 <strong>{attachment.filename}</strong>
-                <span>{fileSize(attachment.size)}</span>
+                <span>{onOpenAttachment && isHtmlAttachment(attachment)
+                  ? text("预览交互产物", "Preview interactive artifact")
+                  : fileSize(attachment.size)}</span>
               </span>
             </span>
           );

@@ -198,7 +198,7 @@ export function taskCardPresentation(
     conversations,
     unread,
     processing: {
-      running: !task.archivedAt && !["in_review", "done", "canceled"].includes(task.status)
+      running: !task.archivedAt && !["done", "canceled"].includes(task.status)
         && (Boolean(runningAi) || (task.status === "in_progress"
           && (Boolean(running) || taskNativeSession?.running === true))),
       completed: latestTodo?.completed ?? null,
