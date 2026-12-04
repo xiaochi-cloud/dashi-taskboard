@@ -4171,6 +4171,8 @@ export function App() {
             onOpenAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecution(detailAiThread, detailTask.threadBinding)
               : undefined}
+            managedRunThreadId={localAiChatAvailable ? detailAiThread?.id : undefined}
+            nativeRunHistoryAvailable={localAiChatAvailable && taskboardMetadata?.mode !== "cloud"}
             onPreviewAiRun={localAiChatAvailable && detailAiThread
               ? () => openAiExecutionInPopup(detailAiThread)
               : undefined}

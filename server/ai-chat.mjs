@@ -420,6 +420,38 @@ export class AiChatService {
     };
   }
 
+  async readNativeRunHistory(threadId) {
+    const { thread } = await this.appServer.request("thread/read", { threadId, includeTurns: true });
+    const runs = [];
+    const events = [];
+    for (const turn of thread.turns ?? []) {
+      const status = turn.status === "inProgress" ? "running" : turn.status;
+      runs.push({
+        id: turn.id,
+        threadId,
+        status,
+        startedAt: typeof turn.startedAt === "number" ? new Date(turn.startedAt * 1000).toISOString() : undefined,
+        finishedAt: typeof turn.completedAt === "number" ? new Date(turn.completedAt * 1000).toISOString() : undefined,
+        error: turn.error?.message ? cappedError(turn.error.message) : undefined,
+      });
+      for (const item of turn.items ?? []) {
+        const event = item.type === "userMessage"
+          ? { type: "user_message", role: "user", content: cappedError(
+            item.content.filter((part) => part.type === "text").map((part) => part.text).join("\n"),
+          ) }
+          : normalizedAppServerItem(item);
+        const eventTime = item.completedAtMs ?? item.startedAtMs;
+        if (event) events.push({
+          ...event,
+          id: item.id,
+          runId: turn.id,
+          createdAt: typeof eventTime === "number" ? new Date(eventTime).toISOString() : undefined,
+        });
+      }
+    }
+    return { runs, events };
+  }
+
   composerCatalogForThread(thread) {
     return this.#runtimeForThread(thread).composerCatalog;
   }

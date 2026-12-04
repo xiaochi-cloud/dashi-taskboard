@@ -1888,6 +1888,23 @@ export function createTaskboardServer(options = {}) {
         return methodNotAllowed(response, ["GET", "PATCH"]);
       }
 
+      const issueRunHistoryRoute = pathname.match(/^\/api\/local\/ai\/issues\/([^/]+)\/run-history$/);
+      if (issueRunHistoryRoute) {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        assertAllowedQuery(url.searchParams, new Set(["commentId"]), "GET issue run history");
+        const taskId = decodeRouteSegment(issueRunHistoryRoute[1], "Issue id");
+        const commentId = parseAiSetting(url.searchParams.get("commentId") ?? undefined, "commentId", 128);
+        const task = database.getTask(taskId);
+        const source = commentId ? database.listComments(taskId).find(({ id }) => id === commentId) : task;
+        const binding = source?.threadBinding;
+        const threadId = (binding?.threadId ?? source?.legacyLocalThreadId ?? "").replace(/^local:/i, "");
+        if ((binding && (binding.codexProjectKind !== "local" || binding.codexHostId !== "local"))
+          || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId)) {
+          throw new ApiError(404, "RUN_HISTORY_NOT_FOUND", "No local Codex conversation is linked");
+        }
+        return sendJson(response, 200, await aiChat.readNativeRunHistory(threadId));
+      }
+
       if (pathname === "/api/local/comment-conversation") {
         if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
         const input = await readJson(request);
