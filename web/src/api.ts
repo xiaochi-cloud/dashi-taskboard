@@ -396,6 +396,14 @@ export async function getAiChatThread(
   );
 }
 
+export function getNativeIssueRunHistory(taskId: string, commentId?: string, signal?: AbortSignal) {
+  const query = commentId ? `?${new URLSearchParams({ commentId })}` : "";
+  return request<Pick<AiChatThreadSnapshot, "runs" | "events">>(
+    `/api/local/ai/issues/${encodeURIComponent(taskId)}/run-history${query}`,
+    { signal },
+  );
+}
+
 export async function updateAiChatThread(
   threadId: string,
   input: {
