@@ -201,7 +201,7 @@ export function TaskEditor({
   const [descriptionSegments, setDescriptionSegments] = useState<InlineMediaSegment[]>(
     () => initialDraft?.descriptionSegments ?? createInlineMediaSegments(),
   );
-  const [status, setStatus] = useState<TaskStatus>(initialDraft?.status ?? initialStatus);
+  const [status, setStatus] = useState<TaskStatus>(initialStatus);
   const [priority, setPriority] = useState<TaskPriority>(initialDraft?.priority ?? "none");
   const [assignee, setAssignee] = useState<ActorIdentity>(initialDraft?.assignee ?? currentUser);
   const [selectedLabels, setSelectedLabels] = useState<string[]>(initialDraft?.selectedLabels ?? initialLabels);
