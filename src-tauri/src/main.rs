@@ -1011,12 +1011,106 @@ fn enable_default_autostart(app: &AppHandle, state: &Arc<LauncherState>) {
     if marker.exists() {
         return;
     }
-    match app.autolaunch().enable() {
+    match set_autostart(app, true) {
         Ok(()) => {
-            append_log(state, "Enabled autostart by default");
+            append_log(
+                state,
+                &format!(
+                    "Enabled autostart by default ({})",
+                    macos_autostart_status_name()
+                ),
+            );
             let _ = fs::write(&marker, b"1");
         }
         Err(error) => append_log(state, &format!("default autostart enable failed: {error}")),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_autostart_service() -> objc2::rc::Retained<objc2_service_management::SMAppService> {
+    unsafe { objc2_service_management::SMAppService::mainAppService() }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_autostart_status_name() -> &'static str {
+    use objc2_service_management::SMAppServiceStatus;
+    let status = unsafe { macos_autostart_service().status() };
+    if status == SMAppServiceStatus::Enabled {
+        "enabled"
+    } else if status == SMAppServiceStatus::RequiresApproval {
+        "requires approval"
+    } else if status == SMAppServiceStatus::NotRegistered {
+        "not registered"
+    } else {
+        "not found"
+    }
+}
+
+fn autostart_is_enabled(app: &AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        use objc2_service_management::SMAppServiceStatus;
+        let status = unsafe { macos_autostart_service().status() };
+        Ok(status == SMAppServiceStatus::Enabled)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        app.autolaunch()
+            .is_enabled()
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn set_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        use objc2_service_management::SMAppServiceStatus;
+        let service = macos_autostart_service();
+        let status = unsafe { service.status() };
+        if enabled {
+            if status == SMAppServiceStatus::Enabled
+                || status == SMAppServiceStatus::RequiresApproval
+            {
+                return Ok(());
+            }
+            match unsafe { service.registerAndReturnError() } {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    if error.code() == objc2_service_management::kSMErrorAlreadyRegistered as isize
+                    {
+                        Ok(())
+                    } else {
+                        Err(error.localizedDescription().to_string())
+                    }
+                }
+            }
+        } else {
+            if status == SMAppServiceStatus::NotRegistered {
+                return Ok(());
+            }
+            match unsafe { service.unregisterAndReturnError() } {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    if error.code() == objc2_service_management::kSMErrorJobNotFound as isize {
+                        Ok(())
+                    } else {
+                        Err(error.localizedDescription().to_string())
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let manager = app.autolaunch();
+        if enabled {
+            manager.enable()
+        } else {
+            manager.disable()
+        }
+        .map_err(|error| error.to_string())
     }
 }
 
@@ -2485,7 +2579,7 @@ fn main() {
                 MenuItem::with_id(app, "check-update", "检查更新", true, None::<&str>)?;
             let restart_codex =
                 MenuItem::with_id(app, "restart-codex", "重新打开 Codex", true, None::<&str>)?;
-            let autostart_enabled = app.autolaunch().is_enabled()?;
+            let autostart_enabled = autostart_is_enabled(app.handle())?;
             let autostart = CheckMenuItem::with_id(
                 app,
                 "autostart",
@@ -2599,23 +2693,17 @@ fn main() {
                         });
                     }
                     "autostart" => {
-                        let manager = app.autolaunch();
                         let previous = autostart_confirmed.load(Ordering::SeqCst);
                         let mut confirmed_before = previous;
-                        let operation_error = match manager.is_enabled() {
+                        let operation_error = match autostart_is_enabled(app) {
                             Ok(enabled) => {
                                 confirmed_before = enabled;
                                 autostart_confirmed.store(enabled, Ordering::SeqCst);
-                                let result = if enabled {
-                                    manager.disable()
-                                } else {
-                                    manager.enable()
-                                };
-                                result.err().map(|error| error.to_string())
+                                set_autostart(app, !enabled).err()
                             }
-                            Err(error) => Some(error.to_string()),
+                            Err(error) => Some(error),
                         };
-                        let sync_error = match manager.is_enabled() {
+                        let sync_error = match autostart_is_enabled(app) {
                             Ok(enabled) => {
                                 autostart_confirmed.store(enabled, Ordering::SeqCst);
                                 autostart_menu.set_checked(enabled).unwrap();
@@ -2624,7 +2712,7 @@ fn main() {
                             Err(error) => {
                                 autostart_menu.set_checked(confirmed_before).unwrap();
                                 autostart_confirmed.store(confirmed_before, Ordering::SeqCst);
-                                Some(error.to_string())
+                                Some(error)
                             }
                         };
                         if let Some(error) = operation_error.or(sync_error) {
