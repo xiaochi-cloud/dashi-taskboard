@@ -106,6 +106,7 @@ import copyLinkIcon from "../assets/figma-taskboard/copy-link.svg";
 import processingAnimation from "../assets/figma-taskboard/loading-16.svg";
 import { DescriptionDocument } from "./DescriptionDocument";
 import { HtmlAttachmentPreview, isHtmlAttachment } from "./HtmlAttachmentPreview";
+import { IssueRunHistory } from "./IssueRunHistory";
 import "./TaskDetailReview.css";
 
 type TaskDetailError = string | readonly [string, string];
@@ -153,6 +154,8 @@ interface TaskDetailProps {
   onPreviewCommentConversation?: (commentId: string) => void;
   onOpenAiRun?: () => void;
   onPreviewAiRun?: () => void;
+  managedRunThreadId?: string;
+  nativeRunHistoryAvailable?: boolean;
   onDispatchComment?: (task: Task, comment: Comment, destination: CodexRunDestination) => Promise<void>;
   preferAiComments: boolean;
   onCopy: (text: string, announcement: string) => void;
@@ -424,6 +427,13 @@ function ConversationLink({
   );
 }
 
+function hasLocalCodexBinding(source: Pick<Task, "threadBinding" | "legacyLocalThreadId">) {
+  const binding = source.threadBinding;
+  return binding
+    ? binding.codexProjectKind === "local" && binding.codexHostId === "local"
+    : Boolean(source.legacyLocalThreadId);
+}
+
 export function TaskDetail({
   task,
   boardIssue,
@@ -455,6 +465,8 @@ export function TaskDetail({
   onPreviewCommentConversation,
   onOpenAiRun,
   onPreviewAiRun,
+  managedRunThreadId,
+  nativeRunHistoryAvailable,
   onDispatchComment,
   preferAiComments,
   onCopy,
@@ -484,6 +496,8 @@ export function TaskDetail({
   const [attachmentsError, setAttachmentsError] = useState<TaskDetailError | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const [comments, setComments] = useState<Comment[]>([]);
+  const [newestActivityFirst, setNewestActivityFirst] = useState(true);
+  const [runHistory, setRunHistory] = useState<{ threadId?: string; commentId?: string; commentAt?: string } | null>(null);
   const [taskActivities, setTaskActivities] = useState<TaskChangeActivity[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(true);
   const [commentsError, setCommentsError] = useState<TaskDetailError | null>(null);
@@ -1155,6 +1169,7 @@ export function TaskDetail({
       actors.findIndex((candidate) => actorKey(candidate) === actorKey(actor)) === index
     ));
   const activityTimeline = [
+    { kind: "created" as const, id: currentTask.id, createdAt: currentTask.createdAt },
     ...taskActivities.flatMap((activity) => activity.changes.map((change, index) => ({
       kind: "change" as const,
       id: `${activity.id}-${index}`,
@@ -1168,9 +1183,13 @@ export function TaskDetail({
       createdAt: comment.createdAt,
       comment,
     })),
-  ].sort((left, right) => (
-    left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)
-  ));
+  ].sort((left, right) => {
+    const order = newestActivityFirst ? -1 : 1;
+    return order * (left.createdAt.localeCompare(right.createdAt)
+      || Number(right.kind === "created") - Number(left.kind === "created"));
+  });
+  const hasNativeRunHistory = nativeRunHistoryAvailable && hasLocalCodexBinding(currentTask);
+  const canViewRunHistory = managedRunThreadId || hasNativeRunHistory;
   const reviewPending = displayStatus === "in_review" && !currentTask.archivedAt && !aiRunning;
   const showDelivery = reviewPending || displayStatus === "done";
   const lastReopenedAt = taskActivities.filter((activity) => activity.changes.some((change) => (
@@ -1596,32 +1615,41 @@ export function TaskDetail({
             <section className="activity-section" aria-labelledby="activity-heading">
               <header className="activity-heading">
                 <h2 id="activity-heading" ref={activityHeadingRef} tabIndex={-1}>{text("活动", "Activity")}</h2>
-                <span>{activityTimeline.length}</span>
+                <span>{activityTimeline.length - 1}</span>
+                <div className="activity-order" role="group" aria-label={text("活动排序", "Activity order")}>
+                  <button type="button" aria-pressed={newestActivityFirst} onClick={() => setNewestActivityFirst(true)}>
+                    {text("最新优先", "Newest first")}
+                  </button>
+                  <button type="button" aria-pressed={!newestActivityFirst} onClick={() => setNewestActivityFirst(false)}>
+                    {text("最早优先", "Oldest first")}
+                  </button>
+                </div>
               </header>
 
               <div className="activity-stream">
-                <div className={`activity-entry activity-created is-${currentTask.creatorType}`}>
-                  <span className="activity-rail-icon activity-creator-icon" aria-hidden="true">
-                    <ActorAvatar
-                      className="comment-avatar"
-                      actor={{
-                        type: currentTask.creatorType,
-                        id: currentTask.creatorId,
-                        name: currentTask.creatorName,
-                        avatarUrl: currentTask.creatorAvatarUrl,
-                      }}
-                    />
-                  </span>
-                  <p>
-                    <strong>{currentTask.creatorName}</strong>
-                    {text(" 创建了此议题", " created this issue")}
-                    <time title={exactTime(currentTask.createdAt, locale)}>{relativeTime(currentTask.createdAt, locale)}</time>
-                  </p>
-                </div>
-
                 {commentsLoading ? (
                   <div className="comments-loading" aria-label={text("正在加载活动", "Loading activity")} aria-busy="true"><i /><i /></div>
                 ) : activityTimeline.map((item) => {
+                  if (item.kind === "created") return (
+                    <div className={`activity-entry activity-created is-${currentTask.creatorType}`} key={item.id}>
+                      <span className="activity-rail-icon activity-creator-icon" aria-hidden="true">
+                        <ActorAvatar
+                          className="comment-avatar"
+                          actor={{
+                            type: currentTask.creatorType,
+                            id: currentTask.creatorId,
+                            name: currentTask.creatorName,
+                            avatarUrl: currentTask.creatorAvatarUrl,
+                          }}
+                        />
+                      </span>
+                      <p>
+                        <strong>{currentTask.creatorName}</strong>
+                        {text(" 创建了此议题", " created this issue")}
+                        <time dateTime={currentTask.createdAt} title={exactTime(currentTask.createdAt, locale)}>{relativeTime(currentTask.createdAt, locale)}</time>
+                      </p>
+                    </div>
+                  );
                   if (item.kind === "change") {
                     const { activity, change } = item;
                     const fieldLabels = ACTIVITY_FIELD_LABELS[change.field];
@@ -1678,7 +1706,7 @@ export function TaskDetail({
                               <span className="activity-change-value">{afterValue}</span>
                             </>
                           )}
-                          <time title={exactTime(activity.createdAt, locale)}>{relativeTime(activity.createdAt, locale)}</time>
+                          <time dateTime={activity.createdAt} title={exactTime(activity.createdAt, locale)}>{relativeTime(activity.createdAt, locale)}</time>
                         </p>
                       </article>
                     );
@@ -1708,7 +1736,13 @@ export function TaskDetail({
                           actor={commentActor}
                         />
                         <strong>{commentActor.name}</strong>
-                        <time title={exactTime(comment.createdAt, locale)}>{relativeTime(comment.createdAt, locale)}</time>
+                        <time dateTime={comment.createdAt} title={exactTime(comment.createdAt, locale)}>{relativeTime(comment.createdAt, locale)}</time>
+                        {nativeRunHistoryAvailable && hasLocalCodexBinding(comment) && (
+                          <button className="activity-run-link" type="button"
+                            onClick={() => setRunHistory({ commentId: comment.id, commentAt: comment.createdAt })}>
+                            {text("打开运行日志", "Open run log")}
+                          </button>
+                        )}
                         {comment.version > 1 && (
                           <span
                             className="comment-edited"
@@ -2001,6 +2035,12 @@ export function TaskDetail({
 
           <aside className="issue-properties" aria-label={text("议题属性", "Issue properties")}>
             <div className="detail-primary-actions">
+              {canViewRunHistory && (
+                <button className="detail-open-thread-action" type="button"
+                  onClick={() => setRunHistory({ threadId: managedRunThreadId })}>
+                  {text("查看运行进度", "View run progress")}
+                </button>
+              )}
               {onOpenAiRun && (
                 <button className="detail-open-thread-action" type="button" onClick={onOpenAiRun}>
                   {text("在 Codex 中查看", "View in Codex")}
@@ -2271,6 +2311,16 @@ export function TaskDetail({
               )}</span>}
             </div>
           </aside>
+          {runHistory && (
+            <IssueRunHistory
+              task={currentTask}
+              threadId={runHistory.threadId}
+              nativeIssueAvailable={hasNativeRunHistory}
+              commentId={runHistory.commentId}
+              commentAt={runHistory.commentAt}
+              onClose={() => setRunHistory(null)}
+            />
+          )}
         </div>
       </div>
 
