@@ -1006,6 +1006,21 @@ fn sync_macos_autostart_path(
 }
 
 #[cfg(target_os = "macos")]
+fn enable_default_autostart(app: &AppHandle, state: &Arc<LauncherState>) {
+    let marker = state.data_directory.join("autostart-default-enabled");
+    if marker.exists() {
+        return;
+    }
+    match app.autolaunch().enable() {
+        Ok(()) => {
+            append_log(state, "Enabled autostart by default");
+            let _ = fs::write(&marker, b"1");
+        }
+        Err(error) => append_log(state, &format!("default autostart enable failed: {error}")),
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn install_taskctl_symlink(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     let wrapper_path = app
         .path()
@@ -1628,12 +1643,14 @@ fn start_launcher_locked(
     let codex_profile = state.data_directory.join("codex-profile");
     stop_recorded_child(state);
     #[cfg(target_os = "macos")]
-    let ordinary_codex_pid = ordinary_codex_process(&codex_app)?;
-    #[cfg(target_os = "windows")]
-    let ordinary_codex_pid = ordinary_codex_process(&codex_app, &codex_profile)?;
-    #[cfg(target_os = "linux")]
-    let ordinary_codex_pid = ordinary_codex_process(&codex_app, &codex_profile)?;
-    if let Some(codex_pid) = ordinary_codex_pid {
+    if let Some(codex_pid) = ordinary_codex_process(&codex_app)? {
+        append_log(
+            state,
+            &format!("Launching Taskboard Codex alongside ordinary Codex PID {codex_pid}"),
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(codex_pid) = ordinary_codex_process(&codex_app, &codex_profile)? {
         let restart = app
             .dialog()
             .message("需要重新启动 Codex 才能显示任务面板")
@@ -1707,6 +1724,8 @@ fn start_launcher_locked(
     let mut command = StdCommand::new(&node_path);
     #[cfg(target_os = "windows")]
     command.creation_flags(CREATE_NO_WINDOW.0);
+    #[cfg(target_os = "macos")]
+    command.env("CODEX_TASKBOARD_LAUNCH_PARALLEL_CODEX", "1");
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     command.arg(&injector_path);
     #[cfg(target_os = "windows")]
@@ -2435,6 +2454,8 @@ fn main() {
             if let Err(error) = install_taskctl_symlink(app.handle()) {
                 append_log(&state, &format!("taskctl sync failed: {error}"));
             }
+            #[cfg(target_os = "macos")]
+            enable_default_autostart(app.handle(), &state);
 
             let app_info = MenuItem::with_id(
                 app,

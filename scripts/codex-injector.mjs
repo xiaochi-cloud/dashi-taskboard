@@ -493,6 +493,7 @@ async function launchCodexWithLaunchServices(appPath, port, shouldStop = () => f
     const launcher = spawn(
       "/usr/bin/open",
       [
+        "-n",
         "-a",
         appPath,
         "--args",
@@ -3203,7 +3204,9 @@ async function main() {
 
   const startManagedCodex = async () => {
     if (stopping) return false;
-    if (!options.cdpPipe) {
+    const launchParallelCodex = process.platform === "darwin"
+      && process.env.CODEX_TASKBOARD_LAUNCH_PARALLEL_CODEX === "1";
+    if (!options.cdpPipe && !launchParallelCodex) {
       const runningCodex = codexAppProcesses(options.appPath);
       let debuggingCodexFound = false;
       for (const record of runningCodex) {
@@ -3222,7 +3225,7 @@ async function main() {
         console.log(JSON.stringify({ reusedCodexPid: record.pid, cdpPort: port }));
         return true;
       }
-      if (runningCodex.length > 0) {
+      if (runningCodex.length > 0 && !launchParallelCodex) {
         if (debuggingCodexFound) return false;
         nativeCodexBrowser = true;
         return false;
